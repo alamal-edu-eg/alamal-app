@@ -1,0 +1,120 @@
+-- RLS test: run in the SQL editor. Creates fake users inside one transaction and ALWAYS rolls back (ends with an intentional error showing results). Leaves no data.
+create temp table res(n serial, line text);
+create function pg_temp.chk(name text, uid uuid, who text, q text) returns void language plpgsql as $f$
+declare n bigint; msg text;
+begin
+  if who='anon' then set local role anon; else set local role authenticated; end if;
+  perform set_config('request.jwt.claims', json_build_object('sub',uid,'role',who)::text, true);
+  perform set_config('request.jwt.claim.sub', coalesce(uid::text,''), true);
+  begin
+    if q ilike 'select%' then execute 'select count(*) from ('||q||') z' into n; else execute q; get diagnostics n = row_count; end if;
+    msg := n::text;
+  exception when others then msg := 'ERR: '||left(sqlerrm,60);
+  end;
+  reset role;
+  insert into pg_temp.res(line) values (name||' => '||msg);
+end $f$;
+do $$
+declare A uuid:='00000000-0000-0000-0000-0000000000a1'; P1 uuid:='00000000-0000-0000-0000-0000000000b1'; P2 uuid:='00000000-0000-0000-0000-0000000000b2';
+ ST uuid:='00000000-0000-0000-0000-0000000000c1'; X uuid:='00000000-0000-0000-0000-0000000000d1';
+ sc uuid:='00000000-0000-0000-0000-0000000000e0'; s1 uuid:='00000000-0000-0000-0000-0000000000e1'; s2 uuid:='00000000-0000-0000-0000-0000000000e2';
+ v1 uuid:='00000000-0000-0000-0000-0000000000f1'; v2 uuid:='00000000-0000-0000-0000-0000000000f2'; sub uuid:='00000000-0000-0000-0000-0000000000a9';
+ txt text;
+begin
+ insert into auth.users(id,email) select u,'fake'||substr(u::text,35)||'@test.invalid' from unnest(array[A,P1,P2,ST,X]) u;
+ insert into schools(id,name) values(sc,'TEST');
+ insert into profiles(id,school_id,role,full_name) values(A,sc,'admin','Admin Test'),(P1,sc,'parent','Parent One'),(P2,sc,'parent','Parent Two'),(ST,sc,'student','Student One');
+ insert into students(id,school_id,full_name,user_id) values(s1,sc,'Kid One',ST),(s2,sc,'Kid Two',null);
+ insert into parent_students values(P1,s1),(P2,s2);
+ insert into subjects(id,school_id,name) values(sub,sc,'Math');
+ insert into fee_plans values(s1,100000,5),(s2,50000,5);
+ insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(s1,20000,'cash',gen_random_uuid(),A),(s2,10000,'cash',gen_random_uuid(),A);
+ insert into sessions(id,school_id,student_id,teacher_id,starts_at,trip_status) values(v1,sc,s1,A,now(),'on_way'),(v2,sc,s2,A,now(),'scheduled');
+ insert into session_locations values(v1,30.97,31.16);
+ insert into attempts(student_id,game,correct,total,stars) values(s1,'g',3,5,2),(s2,'g',1,5,1);
+ insert into questions(school_id,subject_id,prompt,options,correct_index) values(sc,sub,'q?',array['a','b'],0);
+ insert into attendance values(s1,current_date,'present'),(s2,current_date,'present');
+ -- parent isolation
+ perform pg_temp.chk('P1 students (want 1)',P1,'authenticated','select * from students');
+ perform pg_temp.chk('P1 profiles (want 1)',P1,'authenticated','select * from profiles');
+ perform pg_temp.chk('P1 fee_plans (want 1)',P1,'authenticated','select * from fee_plans');
+ perform pg_temp.chk('P1 fee_payments (want 1)',P1,'authenticated','select * from fee_payments');
+ perform pg_temp.chk('P1 fee_balance (want 1)',P1,'authenticated','select * from fee_balance');
+ perform pg_temp.chk('P1 attempts (want 1)',P1,'authenticated','select * from attempts');
+ perform pg_temp.chk('P1 attendance (want 1)',P1,'authenticated','select * from attendance');
+ perform pg_temp.chk('P1 sessions (want 1)',P1,'authenticated','select * from sessions');
+ perform pg_temp.chk('P1 audit_log (want 0)',P1,'authenticated','select * from audit_log');
+ perform pg_temp.chk('P1 parent_students (want 1)',P1,'authenticated','select * from parent_students');
+ -- parent writes
+ perform pg_temp.chk('P1 insert payment (want ERR/0)',P1,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,100,%L,gen_random_uuid(),%L)',s1,'cash',P1));
+ perform pg_temp.chk('P1 edit fee plan (want ERR/0)',P1,'authenticated',format('update fee_plans set total_piastres=1 where student_id=%L',s1));
+ perform pg_temp.chk('P1 edit payment (want ERR)',P1,'authenticated','update fee_payments set amount_piastres=1');
+ perform pg_temp.chk('P1 delete payment (want ERR)',P1,'authenticated','delete from fee_payments');
+ perform pg_temp.chk('P1 make self admin (want 0)',P1,'authenticated',format('update profiles set role=%L where id=%L','admin',P1));
+ perform pg_temp.chk('P1 link self to kid2 (want ERR/0)',P1,'authenticated',format('insert into parent_students values(%L,%L)',P1,s2));
+ perform pg_temp.chk('P1 insert student (want ERR/0)',P1,'authenticated',format('insert into students(school_id,full_name) values(%L,%L)',sc,'Hack Kid'));
+ perform pg_temp.chk('P1 insert question (want ERR/0)',P1,'authenticated',format('insert into questions(school_id,prompt,options,correct_index) values(%L,%L,array[%L,%L],0)',sc,'x','a','b'));
+ perform pg_temp.chk('P1 write audit (want ERR)',P1,'authenticated',format('insert into audit_log(action,table_name) values(%L,%L)','x','y'));
+ perform pg_temp.chk('P1 call pay_guard rpc (want ERR)',P1,'authenticated','select pay_guard()');
+ perform pg_temp.chk('P1 update session status (want 0)',P1,'authenticated',format('update sessions set trip_status=%L where id=%L','arrived',v1));
+ perform pg_temp.chk('P1 write location (want ERR/0)',P1,'authenticated',format('update session_locations set lat=0 where session_id=%L',v1));
+ perform pg_temp.chk('P1 insert location (want ERR/0)',P1,'authenticated',format('insert into session_locations values(%L,1,1)',v2));
+ -- location rule
+ perform pg_temp.chk('P1 location of own on_way visit (want 1)',P1,'authenticated','select * from session_locations');
+ perform pg_temp.chk('P2 location (other kid, not started, want 0)',P2,'authenticated','select * from session_locations');
+ perform pg_temp.chk('P2 sees kid1 session (want 0 of s1)',P2,'authenticated',format('select * from sessions where id=%L',v1));
+ perform pg_temp.chk('X no profile: students (want 0)',X,'authenticated','select * from students');
+ perform pg_temp.chk('X no profile: locations (want 0)',X,'authenticated','select * from session_locations');
+ perform pg_temp.chk('X no profile: schools (want 0)',X,'authenticated','select * from schools');
+ perform pg_temp.chk('anon students (want ERR)',null,'anon','select * from students');
+ perform pg_temp.chk('anon locations (want ERR)',null,'anon','select * from session_locations');
+ update sessions set trip_status='finished' where id=v1;
+ perform pg_temp.chk('after finish: P1 location (want 0)',P1,'authenticated','select * from session_locations');
+ update sessions set trip_status='scheduled' where id=v1;
+ perform pg_temp.chk('before start again: P1 location (want 0)',P1,'authenticated','select * from session_locations');
+ perform pg_temp.chk('Admin cannot write location when not sharing (want ERR/0)',A,'authenticated',format('insert into session_locations values(%L,1,1)',v1));
+ perform pg_temp.chk('Admin sets on_way (want 1)',A,'authenticated',format('update sessions set trip_status=%L where id=%L','on_way',v1));
+ perform pg_temp.chk('Admin writes location (want 1)',A,'authenticated',format('insert into session_locations values(%L,30.9,31.1)',v1));
+ perform pg_temp.chk('P1 sees location now (want 1)',P1,'authenticated','select * from session_locations');
+ perform pg_temp.chk('Admin cancels visit (want 1)',A,'authenticated',format('update sessions set trip_status=%L where id=%L','cancelled',v1));
+ perform pg_temp.chk('P1 location after cancel (want 0)',P1,'authenticated','select * from session_locations');
+ perform pg_temp.chk('Admin moves visit to other kid (want ERR)',A,'authenticated',format('update sessions set student_id=%L where id=%L',s2,v1));
+ perform pg_temp.chk('bad trip status (want ERR)',A,'authenticated',format('update sessions set trip_status=%L where id=%L','hacked',v1));
+ -- fees
+ perform pg_temp.chk('Admin reads payments (want 2)',A,'authenticated','select * from fee_payments');
+ perform pg_temp.chk('Admin pay 30000 ok (want 1)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,30000,%L,%L,%L)',s1,'cash','11111111-1111-1111-1111-111111111111',A));
+ perform pg_temp.chk('Double tap same token (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,30000,%L,%L,%L)',s1,'cash','11111111-1111-1111-1111-111111111111',A));
+ perform pg_temp.chk('Overpay beyond total (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,60000,%L,gen_random_uuid(),%L)',s1,'cash',A));
+ perform pg_temp.chk('Zero amount (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,0,%L,gen_random_uuid(),%L)',s1,'cash',A));
+ perform pg_temp.chk('Negative cash (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,-100,%L,gen_random_uuid(),%L)',s1,'cash',A));
+ perform pg_temp.chk('Positive reversal (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,100,%L,gen_random_uuid(),%L)',s1,'reversal',A));
+ perform pg_temp.chk('Reversal bigger than paid (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,-90000,%L,gen_random_uuid(),%L)',s1,'reversal',A));
+ perform pg_temp.chk('Valid reversal (want 1)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,-5000,%L,gen_random_uuid(),%L)',s1,'reversal',A));
+ perform pg_temp.chk('Payment with someone elses created_by (want ERR/0)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,100,%L,gen_random_uuid(),%L)',s1,'cash',P1));
+ perform pg_temp.chk('Admin edit payment (want ERR)',A,'authenticated','update fee_payments set amount_piastres=1');
+ perform pg_temp.chk('Admin delete payment (want ERR)',A,'authenticated','delete from fee_payments');
+ perform pg_temp.chk('Admin write audit (want ERR)',A,'authenticated',format('insert into audit_log(action,table_name) values(%L,%L)','x','y'));
+ perform pg_temp.chk('Admin delete audit (want ERR)',A,'authenticated','delete from audit_log');
+ perform pg_temp.chk('Admin audit rows (want >=3)',A,'authenticated','select * from audit_log');
+ perform pg_temp.chk('Balance s1 remaining = 100000-45000=55000',A,'authenticated',format('select * from fee_balance where student_id=%L and remaining=55000',s1));
+ -- quiz
+ perform pg_temp.chk('Student attempt own (want 1)',ST,'authenticated',format('insert into attempts(student_id,game,correct,total,stars) values(%L,%L,2,3,2)',s1,'g'));
+ perform pg_temp.chk('Student attempt for other kid (want ERR)',ST,'authenticated',format('insert into attempts(student_id,game,correct,total,stars) values(%L,%L,2,3,2)',s2,'g'));
+ perform pg_temp.chk('Student correct>total (want ERR)',ST,'authenticated',format('insert into attempts(student_id,game,correct,total,stars) values(%L,%L,9,3,2)',s1,'g'));
+ perform pg_temp.chk('Student stars 5 (want ERR)',ST,'authenticated',format('insert into attempts(student_id,game,correct,total,stars) values(%L,%L,1,3,5)',s1,'g'));
+ perform pg_temp.chk('Student sees fees (want 0)',ST,'authenticated','select * from fee_payments');
+ perform pg_temp.chk('Student reads questions (want 1)',ST,'authenticated','select * from questions');
+ perform pg_temp.chk('Student edits question (want 0/ERR)',ST,'authenticated','update questions set correct_index=1');
+ perform pg_temp.chk('Admin question bad index (want ERR)',A,'authenticated',format('insert into questions(school_id,prompt,options,correct_index) values(%L,%L,array[%L,%L],5)',sc,'x','a','b'));
+ perform pg_temp.chk('Admin question empty prompt (want ERR)',A,'authenticated',format('insert into questions(school_id,prompt,options,correct_index) values(%L,%L,array[%L,%L],0)',sc,'','a','b'));
+ perform pg_temp.chk('Admin question 5 options (want ERR)',A,'authenticated',format('insert into questions(school_id,prompt,options,correct_index) values(%L,%L,array[%L,%L,%L,%L,%L],0)',sc,'x','a','b','c','d','e'));
+ perform pg_temp.chk('Admin question valid (want 1)',A,'authenticated',format('insert into questions(school_id,prompt,options,correct_index) values(%L,%L,array[%L,%L],1)',sc,'ok','a','b'));
+ perform pg_temp.chk('Admin student empty name (want ERR)',A,'authenticated',format('insert into students(school_id,full_name) values(%L,%L)',sc,'  '));
+ perform pg_temp.chk('Admin student valid (want 1)',A,'authenticated',format('insert into students(school_id,full_name) values(%L,%L)',sc,'منى خالد'));
+ perform pg_temp.chk('Admin other school id (want ERR)',A,'authenticated',format('insert into students(school_id,full_name) values(%L,%L)',gen_random_uuid(),'Zed Zed'));
+ perform pg_temp.chk('Student sees fee_balance (want 0)',ST,'authenticated','select * from fee_balance');
+ perform pg_temp.chk('Student sees location of own visit (want 0)',ST,'authenticated','select * from session_locations');
+ perform pg_temp.chk('P1 location (want 0 now: cancelled)',P1,'authenticated','select * from session_locations');
+ select string_agg(n||'. '||line, E'\n' order by n) into txt from pg_temp.res;
+ raise exception E'RESULTS\n%', txt;
+end $$;

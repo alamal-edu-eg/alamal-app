@@ -269,7 +269,7 @@ class PaySheet extends StatefulWidget {
 }
 
 class _PaySheetState extends State<PaySheet> {
-  final ctl = TextEditingController(); String method = 'cash'; String? err; bool busy = false;
+  final ctl = TextEditingController(); String method = 'cash'; String? err; bool busy = false; final token = DateTime.now().microsecondsSinceEpoch.toString();
   @override
   Widget build(BuildContext c) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(c).viewInsets.bottom + 20),
@@ -290,7 +290,7 @@ class _PaySheetState extends State<PaySheet> {
           const SizedBox(height: 14),
           SizedBox(width: double.infinity, height: 56, child: FilledButton(
             onPressed: busy ? null : () {
-              final r = store.addPayment(widget.s, ctl.text, method);
+              final r = store.addPayment(widget.s, ctl.text, method, token);
               if (r != null) { setState(() => err = r); return; }
               setState(() => busy = true); // lock: blocks double tap
               Navigator.pop(c);
@@ -311,7 +311,7 @@ class QuestionsPage extends StatelessWidget {
           for (final q in store.questions) Card(color: Colors.white, child: ListTile(
             leading: Text(q.visual, style: const TextStyle(fontSize: 30)),
             title: Text(q.prompt), subtitle: Text('الصح: ${q.options[q.correct]}'),
-            trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () => store.removeQuestion(q)))),
+            trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () async { final ok = await showDialog<bool>(context: c, builder: (d) => AlertDialog(title: const Text('نمسح السؤال؟'), content: Text(q.prompt), actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('لا')), FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('امسح'))])); if (ok == true) store.removeQuestion(q); }))),
         ])),
       );
 }
@@ -378,7 +378,7 @@ class AddQuestionSheet extends StatefulWidget {
 }
 
 class _AddQuestionSheetState extends State<AddQuestionSheet> {
-  final prompt = TextEditingController(); final opts = List.generate(3, (_) => TextEditingController());
+  bool saved = false; final prompt = TextEditingController(); final opts = List.generate(3, (_) => TextEditingController());
   String subject = 'ar'; int correct = 0; String? err;
   @override
   Widget build(BuildContext c) => SingleChildScrollView(child: Padding(
@@ -388,16 +388,17 @@ class _AddQuestionSheetState extends State<AddQuestionSheet> {
           const SizedBox(height: 10),
           Wrap(spacing: 8, children: [for (final s in store.subjects) ChoiceChip(label: Text(s.name), selected: subject == s.id, onSelected: (_) => setState(() => subject = s.id))]),
           const SizedBox(height: 10),
-          TextField(controller: prompt, decoration: _dec('نص السؤال', err: err)),
+          TextField(controller: prompt, maxLength: 300, decoration: _dec('نص السؤال', err: err)),
           for (var i = 0; i < 3; i++) Padding(padding: const EdgeInsets.only(top: 8), child: Row(children: [
             Radio<int>(value: i, groupValue: correct, onChanged: (v) => setState(() => correct = v!)),
             Expanded(child: TextField(controller: opts[i], decoration: _dec('اختيار ${i + 1}${correct == i ? ' (الصح)' : ''}'))),
           ])),
           const SizedBox(height: 12),
           SizedBox(width: double.infinity, height: 54, child: FilledButton(onPressed: () {
+            if (saved) return;
             final r = store.addQuestion(subject, prompt.text, opts.map((e) => e.text).toList(), correct);
             if (r != null) { setState(() => err = r); return; }
-            Navigator.pop(c);
+            saved = true; Navigator.pop(c);
           }, child: const Text('حفظ السؤال', style: TextStyle(fontSize: 20)))),
         ]),
       ));
@@ -422,23 +423,24 @@ class AddStudentSheet extends StatefulWidget {
 }
 
 class _AddStudentSheetState extends State<AddStudentSheet> {
-  final name = TextEditingController(); String cls = 'تأسيس ١', zone = store.zones.first; String? err;
+  bool saved = false; final name = TextEditingController(); String cls = 'تأسيس ١', zone = store.zones.first; String? err;
   @override
   Widget build(BuildContext c) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(c).viewInsets.bottom + 20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
           const Text('طالب جديد', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
           const SizedBox(height: 10),
-          TextField(controller: name, decoration: _dec('اسم الطالب', err: err)),
+          TextField(controller: name, maxLength: 80, decoration: _dec('اسم الطالب', err: err)),
           const SizedBox(height: 10),
           Wrap(spacing: 8, children: [for (final k in ['تأسيس ١', 'تأسيس ٢']) ChoiceChip(label: Text(k), selected: cls == k, onSelected: (_) => setState(() => cls = k))]),
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: [for (final z in store.zones) ChoiceChip(label: Text(z), selected: zone == z, onSelected: (_) => setState(() => zone = z))]),
           const SizedBox(height: 12),
           SizedBox(width: double.infinity, height: 54, child: FilledButton(onPressed: () {
+            if (saved) return;
             final r = store.addStudent(name.text, cls, zone);
             if (r != null) { setState(() => err = r); return; }
-            Navigator.pop(c);
+            saved = true; Navigator.pop(c);
           }, child: const Text('حفظ', style: TextStyle(fontSize: 20)))),
         ]),
       );

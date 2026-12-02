@@ -65,22 +65,27 @@ class Store extends ChangeNotifier {
   }
   void pickKid(Student k) { kid = k; notifyListeners(); }
   void addStars(int n) { stars += n; notifyListeners(); }
+  int _seq = 100;
   String? addQuestion(String subject, String prompt, List<String> opts, int correct) {
+    if (correct < 0 || correct >= opts.length || opts[correct].trim().isEmpty) return 'اختار الإجابة الصحيحة';
+    final right = opts[correct].trim();
     final o = opts.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
     if (prompt.trim().length < 3) return 'اكتب نص السؤال';
+    if (prompt.trim().length > 300 || o.any((e) => e.length > 80)) return 'النص طويل جدا';
     if (o.length < 2) return 'اكتب اختيارين على الأقل';
     if (o.toSet().length != o.length) return 'الاختيارات مكررة';
-    if (correct >= o.length) return 'اختار الإجابة الصحيحة';
-    questions.add(Question('q${questions.length + 1}', subject, prompt.trim(), '❓', o, correct));
+    questions.add(Question('q${_seq++}', subject, prompt.trim(), '❓', o, o.indexOf(right)));
     audit.add('إضافة سؤال: ${prompt.trim()}');
     notifyListeners();
     return null;
   }
   String? addStudent(String name, String cls, String zone) {
-    if (name.trim().length < 2) return 'اكتب اسم الطالب';
-    if (students.any((x) => x.name == name.trim())) return 'الاسم موجود بالفعل';
-    students.add(Student('s${students.length + 1}', name.trim(), cls));
-    audit.add('إضافة طالب: ${name.trim()} ($zone)');
+    final n = name.trim().replaceAll(RegExp(r'\s+'), ' ');
+    if (n.length < 2) return 'اكتب اسم الطالب';
+    if (n.length > 80) return 'الاسم طويل جدا';
+    if (students.any((x) => x.name == n)) return 'الاسم موجود بالفعل';
+    students.add(Student('s${_seq++}', n, cls));
+    audit.add('إضافة طالب: $n ($zone)');
     notifyListeners();
     return null;
   }
@@ -90,7 +95,9 @@ class Store extends ChangeNotifier {
     return Balance(plan[s.id] ?? 0, paid, s.id == 's2' && paid < (plan[s.id] ?? 0));
   }
   /// Returns an error message in Arabic, or null on success. Amount parsed exactly into piastres.
-  String? addPayment(Student s, String raw, String method) {
+  final Set<String> _paid = {};
+  String? addPayment(Student s, String raw, String method, [String token = '']) {
+    if (token.isNotEmpty && _paid.contains(token)) return null; // double tap: already recorded
     final t = raw.trim();
     if (t.isEmpty) return 'اكتب المبلغ';
     final m = RegExp(r'^(\d{1,7})(?:\.(\d{1,2}))?$').firstMatch(t);
@@ -98,6 +105,7 @@ class Store extends ChangeNotifier {
     final p = int.parse(m.group(1)!) * 100 + int.parse((m.group(2) ?? '').padRight(2, '0'));
     if (p <= 0) return 'المبلغ لازم يكون أكبر من صفر';
     if (p > balance(s).remaining) return 'المبلغ أكبر من المتبقي (${egp(balance(s).remaining)})';
+    if (token.isNotEmpty) _paid.add(token);
     payments.add(Payment(s.id, p, method));
     audit.add('تسجيل ${egp(p)} ${{'cash': 'كاش', 'wallet': 'محفظة', 'instapay': 'إنستاباي'}[method]}: ${s.name}');
     notifyListeners();

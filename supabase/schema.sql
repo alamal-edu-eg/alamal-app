@@ -131,3 +131,44 @@ grant insert, update, delete on session_locations to authenticated;
 revoke all on all tables in schema public from anon;
 revoke execute on function my_school(), my_role(), my_kids() from public, anon;
 grant execute on function my_school(), my_role(), my_kids() to authenticated;
+
+-- ===== hardening patch (security scan, applied live) =====
+alter table fee_payments add constraint pay_sign check ((method='reversal') = (amount_piastres<0));
+alter table fee_payments add constraint pay_max check (abs(amount_piastres) <= 100000000);
+alter table fee_plans add constraint plan_max check (total_piastres <= 1000000000);
+alter table questions add constraint q_idx check (correct_index >= 0 and correct_index < array_length(options,1));
+alter table questions add constraint q_len check (length(prompt) between 1 and 500);
+alter table attempts add constraint att_ok check (correct <= total);
+alter table students add constraint st_name check (length(trim(full_name)) between 2 and 80);
+
+create function pay_guard() returns trigger language plpgsql security definer set search_path=public as $$
+declare tot bigint; paid bigint;
+begin
+  select total_piastres into tot from fee_plans where student_id=new.student_id for update;
+  if tot is null then raise exception 'no fee plan for student'; end if;
+  select coalesce(sum(amount_piastres),0) into paid from fee_payments where student_id=new.student_id;
+  if paid + new.amount_piastres > tot then raise exception 'payment exceeds remaining'; end if;
+  if paid + new.amount_piastres < 0 then raise exception 'reversal exceeds paid'; end if;
+  return new; end $$;
+create trigger b_pay before insert on fee_payments for each row execute function pay_guard();
+
+create function sess_guard() returns trigger language plpgsql security definer set search_path=public as $$
+begin
+  if new.student_id<>old.student_id or new.school_id<>old.school_id then raise exception 'cannot move a visit'; end if;
+  if new.teacher_id<>old.teacher_id and my_role()<>'admin' then raise exception 'only admin reassigns'; end if;
+  new.updated_at := now(); return new; end $$;
+create trigger b_sess before update on sessions for each row execute function sess_guard();
+revoke execute on function pay_guard(), sess_guard(), sync_share(), audit() from public, anon, authenticated;
+create function my_children() returns setof uuid language sql stable security definer set search_path=public as $$
+  select student_id from parent_students where parent_id=auth.uid() $$;
+revoke execute on function my_children() from public, anon;
+grant execute on function my_children() to authenticated;
+alter table questions drop constraint questions_options_check;
+alter table questions add constraint q_opts check (cardinality(options) between 2 and 4);
+drop policy r_plan on fee_plans;
+create policy r_plan on fee_plans for select using (student_id in (select my_children()) or my_role()='admin');
+drop policy r_pay on fee_payments;
+create policy r_pay on fee_payments for select using (student_id in (select my_children()) or my_role()='admin');
+drop policy r_loc on session_locations;
+create policy r_loc on session_locations for select using (
+  exists (select 1 from sessions s where s.id=session_id and s.share_location and (my_role()='admin' or s.teacher_id=auth.uid() or s.student_id in (select my_children()))));
