@@ -8415,8 +8415,8 @@ aGv(a){var s=B.e.d8(a,0,1)*6,r=Math.min(B.e.fV(s),5)
 return new A.aGw().$5(B.iD[Math.max(r-1,0)],B.iD[r],B.iD[r+1],B.iD[Math.min(r+2,6)],s-r)},
 aSz(a){var s=A.aGv(Math.max(a-0.01,0)),r=A.aGv(Math.min(a+0.01,1))
 return Math.atan2(r.b-s.b,r.a-s.a)},
-aXW(a){var s
-if(!$.bL().c||$.a67!=null)return
+aXW(a){var s=$.bL()
+if(s.b!=null&&!s.c||$.a67!=null)return
 if($.u4){s=$.eD().b
 s===$&&A.a()
 s=s.ch
