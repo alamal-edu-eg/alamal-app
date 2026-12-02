@@ -55,7 +55,9 @@ class DemoDriver {
   static Timer? _t; static RealtimeChannel? _ch; static double _u = 0;
   static bool get running => _t != null;
   static void start(String studentId) {
-    if (!store.demoLogin || running) return;
+    // Skip only for real signed-in accounts: those use LocationShare (real GPS) once
+    // visits bind to sessions. The demo preview (demo login AND ?v= routes) simulates.
+    if ((store.me != null && !store.demoLogin) || running) return;
     if (sbReady) { _ch = Supabase.instance.client.channel('demo-map:$studentId'); _ch!.subscribe(); }
     _u = 0;
     _t = Timer.periodic(const Duration(milliseconds: 250), (_) {
