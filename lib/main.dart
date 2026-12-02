@@ -35,6 +35,46 @@ class AlAmalApp extends StatelessWidget {
       );
 }
 
+/// Pressable card with a 3D look: top-lit gradient, hard bottom edge, dips when pressed.
+/// Pure Flutter painting (no assets, no cost): a gradient, one hard offset shadow and a
+/// 90ms translate - a few cheap paints, stays fast on weak phones.
+Color shade(Color c, double f) => Color.fromARGB((c.a * 255).round(),
+    (c.r * 255 * f).round().clamp(0, 255), (c.g * 255 * f).round().clamp(0, 255), (c.b * 255 * f).round().clamp(0, 255));
+
+class DepthCard extends StatefulWidget {
+  final Color color; final BorderRadius radius; final Widget child; final VoidCallback? onTap; final EdgeInsetsGeometry padding;
+  const DepthCard({required this.color, required this.child, this.onTap, this.radius = const BorderRadius.all(Radius.circular(26)), this.padding = const EdgeInsets.all(16), super.key});
+  @override
+  State<DepthCard> createState() => _DepthCardState();
+}
+class _DepthCardState extends State<DepthCard> {
+  bool _down = false;
+  void _set(bool v) { if (widget.onTap != null && mounted) setState(() => _down = v); }
+  @override
+  Widget build(BuildContext c) {
+    final col = widget.color;
+    return GestureDetector(
+      onTapDown: (_) => _set(true), onTapUp: (_) => _set(false), onTapCancel: () => _set(false), onTap: widget.onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 90),
+        transform: Matrix4.translationValues(0, _down ? 4 : 0, 0),
+        decoration: BoxDecoration(
+          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter,
+            colors: [shade(col, 1.22), col, shade(col, 0.9)]),
+          borderRadius: widget.radius,
+          border: Border(top: BorderSide(color: Colors.white.withValues(alpha: 0.45), width: 1.5)),
+          boxShadow: [BoxShadow(color: shade(col, 0.58), offset: Offset(0, _down ? 2 : 6))],
+        ),
+        child: Padding(padding: widget.padding, child: widget.child),
+      ),
+    );
+  }
+}
+
+/// Icon with a soft drop shade so it reads as raised on colored cards.
+Widget icon3d(IconData icon, double size, Color color) =>
+    Icon(icon, size: size, color: color, shadows: const [Shadow(color: Colors.black26, offset: Offset(0, 2.5), blurRadius: 1)]);
+
 class Blob extends StatelessWidget {
   final Color color; final double size;
   const Blob(this.color, this.size, {super.key});
@@ -72,24 +112,18 @@ class BigCard extends StatelessWidget {
   @override
   Widget build(BuildContext c) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 8),
-        child: Material(
-          color: color, borderRadius: BorderRadius.circular(28),
-          child: InkWell(
-            borderRadius: BorderRadius.circular(28), onTap: onTap,
-            child: Padding(
-              padding: const EdgeInsets.all(18),
-              child: Row(children: [
-                Container(width: 64, height: 64, decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
-                    alignment: Alignment.center, child: Icon(emoji, size: 34, color: Colors.white)),
-                const SizedBox(width: 16),
-                Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(title, style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
-                  Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 15)),
-                ])),
-                const Icon(Icons.chevron_left, color: Colors.white, size: 32),
-              ]),
-            ),
-          ),
+        child: DepthCard(
+          color: color, radius: BorderRadius.circular(28), onTap: onTap, padding: const EdgeInsets.all(18),
+          child: Row(children: [
+            Container(width: 64, height: 64, decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
+                alignment: Alignment.center, child: icon3d(emoji, 34, Colors.white)),
+            const SizedBox(width: 16),
+            Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
+              Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 15)),
+            ])),
+            const Icon(Icons.chevron_left, color: Colors.white, size: 32),
+          ]),
         ),
       );
 }
@@ -116,26 +150,22 @@ class StudentHome extends StatelessWidget {
             GridView.count(
               crossAxisCount: (MediaQuery.of(c).size.width / 300).floor().clamp(2, 4), shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 12, crossAxisSpacing: 12,
               children: [
-                InkWell(
+                DepthCard(
+                  color: coral, radius: BorderRadius.circular(28), padding: EdgeInsets.zero,
                   onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => const BoardViewPage())),
-                  child: Container(
-                    decoration: BoxDecoration(color: coral, borderRadius: BorderRadius.circular(28)),
-                    child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      Icon(Icons.draw_rounded, size: 58, color: Colors.white),
-                      Text('السبورة', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
-                    ]),
-                  ),
+                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                    icon3d(Icons.draw_rounded, 58, Colors.white),
+                    const Text('السبورة', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                  ]),
                 ),
                 for (final s in store.subjects)
-                  InkWell(
+                  DepthCard(
+                    color: s.color, radius: BorderRadius.circular(28), padding: EdgeInsets.zero,
                     onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => QuizPage(s))),
-                    child: Container(
-                      decoration: BoxDecoration(color: s.color, borderRadius: BorderRadius.circular(28)),
-                      child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        Icon(s.icon, size: 58, color: Colors.white),
-                        Text(s.name, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
-                      ]),
-                    ),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      icon3d(s.icon, 58, Colors.white),
+                      Text(s.name, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                    ]),
                   ),
               ],
             ),
