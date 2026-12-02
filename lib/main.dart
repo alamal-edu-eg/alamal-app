@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'home.dart';
 import 'store.dart';
 
 void main() => runApp(const AlAmalApp());
@@ -24,7 +25,7 @@ class AlAmalApp extends StatelessWidget {
           textTheme: const TextTheme(bodyMedium: TextStyle(color: ink, fontSize: 18)),
         ),
         home: switch (Uri.base.queryParameters['v']) {
-          'parent' => const ParentHome(), 'teacher' => const TeacherTrip(), 'fees' => const FeesPage(), 'questions' => const QuestionsPage(), 'students' => const StudentsPage(), 'admin' => const AdminHome(), 'addq' => const Scaffold(body: SafeArea(child: AddQuestionSheet())), 'adds' => const Scaffold(body: SafeArea(child: AddStudentSheet())), 'pay' => Scaffold(body: SafeArea(child: PaySheet(store.students[1]))), 'student' => const StudentHome(), _ => const Welcome() },
+          'parent' => const ParentHome(), 'teacher' => const TeacherHome(), 'trips' => const TeacherTrip(), 'fees' => const FeesPage(), 'questions' => const QuestionsPage(), 'students' => const StudentsPage(), 'addq' => const Scaffold(body: SafeArea(child: AddQuestionSheet())), 'adds' => const Scaffold(body: SafeArea(child: AddStudentSheet())), 'pay' => Scaffold(body: SafeArea(child: PaySheet(store.students[1]))), 'student' => const StudentHome(), _ => const LoginPage() },
       );
 }
 
@@ -63,40 +64,12 @@ class BigCard extends StatelessWidget {
       );
 }
 
-class Welcome extends StatelessWidget {
-  const Welcome({super.key});
-  @override
-  Widget build(BuildContext c) => Scaffold(
-        body: SafeArea(
-          child: ListView(padding: const EdgeInsets.all(20), children: [
-            const SizedBox(height: 12),
-            Stack(alignment: Alignment.center, children: [
-              const Positioned(right: 30, top: 0, child: Blob(sun, 70)),
-              const Positioned(left: 40, top: 30, child: Blob(teal, 40)),
-              Column(children: const [
-                SizedBox(height: 18),
-                Text('🌱', style: TextStyle(fontSize: 70)),
-                Text('الأمل', style: TextStyle(fontSize: 48, fontWeight: FontWeight.w900, color: coral)),
-                Text('نتعلم ونلعب ونكبر', style: TextStyle(fontSize: 20, color: ink)),
-              ]),
-            ]),
-            const SizedBox(height: 18),
-            const Text('اختار دخولك (نسخة تجريبية)', textAlign: TextAlign.center, style: TextStyle(fontSize: 16, color: Colors.black54)),
-            BigCard('🧒', 'أنا طالب', 'ألعاب وتعلم', coral, () => Navigator.push(c, MaterialPageRoute(builder: (_) => const StudentHome()))),
-            BigCard('👩', 'ولي الأمر', 'حالة ابني ومصاريفه', teal, () => Navigator.push(c, MaterialPageRoute(builder: (_) => const ParentHome()))),
-            BigCard('👩‍🏫', 'ميس أمل', 'زيارات النهارده وحالتها', sun, () => Navigator.push(c, MaterialPageRoute(builder: (_) => const TeacherTrip()))),
-            BigCard('🏫', 'إدارة المدرسة', 'الطلاب والمصاريف والأسئلة', sky, () => Navigator.push(c, MaterialPageRoute(builder: (_) => const AdminHome()))),
-          ]),
-        ),
-      );
-}
-
 // ---------------- Student ----------------
 class StudentHome extends StatelessWidget {
   const StudentHome({super.key});
   @override
   Widget build(BuildContext c) => Scaffold(
-        appBar: AppBar(title: const Text('أهلاً يا محمد 👋')),
+        appBar: AppBar(title: Text('أهلاً يا ${store.kid.name.split(' ').first} 👋'), actions: [logoutButton(c)]),
         body: ListenableBuilder(
           listenable: store,
           builder: (c, _) => ListView(padding: const EdgeInsets.all(16), children: [
@@ -188,7 +161,7 @@ class ParentHome extends StatelessWidget {
   @override
   Widget build(BuildContext c) {
     return Scaffold(
-      appBar: AppBar(title: const Text('ولي الأمر')),
+      appBar: AppBar(title: const Text('ولي الأمر'), actions: [logoutButton(c)]),
       body: ListenableBuilder(listenable: store, builder: (c, _) {
         final s = store.kid;
         final b = store.balance(s);
@@ -220,20 +193,6 @@ class ParentHome extends StatelessWidget {
 }
 
 // ---------------- Admin ----------------
-class AdminHome extends StatelessWidget {
-  const AdminHome({super.key});
-  @override
-  Widget build(BuildContext c) => Scaffold(
-        appBar: AppBar(title: const Text('لوحة المدرسة')),
-        body: ListView(padding: const EdgeInsets.all(16), children: [
-          BigCard('💰', 'المصاريف', 'مدفوع / متأخر / متبقي', coral, () => Navigator.push(c, MaterialPageRoute(builder: (_) => const FeesPage()))),
-          BigCard('❓', 'بنك الأسئلة', 'إضافة وتعديل الأسئلة', teal, () => Navigator.push(c, MaterialPageRoute(builder: (_) => const QuestionsPage()))),
-          BigCard('👦', 'الطلاب', 'إضافة وعرض الطلاب', coral, () => Navigator.push(c, MaterialPageRoute(builder: (_) => const StudentsPage()))),
-          BigCard('🚗', 'حصص اليوم', 'متابعة رحلة المدرّسة', sky, () => Navigator.push(c, MaterialPageRoute(builder: (_) => const TeacherTrip()))),
-        ]),
-      );
-}
-
 class FeesPage extends StatelessWidget {
   const FeesPage({super.key});
   @override

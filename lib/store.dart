@@ -6,6 +6,7 @@ class Question { final String id, subject, prompt, visual; final List<String> op
   const Question(this.id, this.subject, this.prompt, this.visual, this.options, this.correct); }
 class Student { final String id, name, className; const Student(this.id, this.name, this.className); }
 class Payment { final String student; final int piastres; final String method; Payment(this.student, this.piastres, this.method); }
+class Account { final String email, pass, role, name; final List<String> kids; const Account(this.email, this.pass, this.role, this.name, [this.kids = const []]); }
 class Visit { final String student; String trip; String? zone; Visit(this.student, this.trip); }
 class Balance { final int total, paid; final bool late; Balance(this.total, this.paid, this.late); int get remaining => total - paid; }
 
@@ -18,6 +19,26 @@ String egp(int piastres) {
 
 /// Demo in-memory store. Replaced by a Supabase-backed repository once the project exists.
 class Store extends ChangeNotifier {
+  // Demo accounts for the preview only. The real app signs in with Supabase Auth.
+  final accounts = const [
+    Account('amal@demo', '1234', 'teacher', 'ميس أمل'),
+    Account('parent@demo', '1234', 'parent', 'ولي الأمر', ['s1', 's2']),
+    Account('mohamed@demo', '1234', 'student', 'محمد', ['s1']),
+  ];
+  Account? me;
+  int loginFails = 0; DateTime? lockUntil;
+  String? login(String email, String pass) {
+    if (lockUntil != null && DateTime.now().isBefore(lockUntil!)) return 'حاول بعد شوية';
+    final e = email.trim().toLowerCase();
+    if (e.isEmpty || pass.isEmpty) return 'اكتب الإيميل وكلمة السر';
+    for (final a in accounts) {
+      if (a.email == e && a.pass == pass) { me = a; loginFails = 0; kid = byId(a.kids.isEmpty ? 's1' : a.kids.first); notifyListeners(); return null; }
+    }
+    if (++loginFails >= 5) { lockUntil = DateTime.now().add(const Duration(seconds: 30)); loginFails = 0; }
+    return 'الإيميل أو كلمة السر مش صح';
+  }
+  void logout() { me = null; notifyListeners(); }
+
   int stars = 12;
   String bus = 'on_way';
   final subjects = const [
