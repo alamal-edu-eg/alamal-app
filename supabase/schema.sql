@@ -518,3 +518,8 @@ end $$;
 -- so only the teacher and that one student ever see the token. Nothing is stored;
 -- strokes are ephemeral Supabase Realtime broadcast messages on that channel.
 alter table students add column if not exists board_token uuid not null default gen_random_uuid();
+
+-- patch8: a claimed code is the kid's standing password. First claim requires an unexpired
+-- unclaimed code; after that the same code logs the same shadow account in again (the code IS
+-- the password, so the password grant verifies identity). Revocation still kills it.
+-- Full function body mirrors supabase patch8 applied to the live project.
