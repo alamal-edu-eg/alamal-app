@@ -17,6 +17,12 @@ import 'store.dart';
 /// What free Jitsi does NOT give us: pre-set passwords/lobby via URL, attendance
 /// reports, or recording. Those need Jitsi's paid tier or a self-hosted server.
 
+/// PAUSED 2026-12-03 (owner decision): meet.jit.si needs the room creator to sign in
+/// (Jitsi blog, Aug 2023) and caps free use at 25 endpoints/month (meet.jit.si Terms),
+/// so it cannot host real children's lessons for us. The code stays, hidden, until a
+/// replacement is chosen. Nothing room-related ships while this is false.
+const liveRoomsEnabled = false;
+
 const _alpha = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // no look-alikes (0/O, 1/I)
 final _chs = <String, RealtimeChannel>{}; // demo only: persistent ephemeral channels per student
 

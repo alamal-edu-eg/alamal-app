@@ -388,8 +388,8 @@ class VisitPage extends StatelessWidget {
           Container(padding: const EdgeInsets.all(18), decoration: BoxDecoration(color: store.tripColor(v), borderRadius: BorderRadius.circular(26)),
             child: Text(store.tripText(v), style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900))),
           const SizedBox(height: 12),
-          LiveRoomCard(v),
-          const SizedBox(height: 12),
+          if (liveRoomsEnabled) LiveRoomCard(v), // paused: video provider undecided (see liveroom.dart)
+          if (liveRoomsEnabled) const SizedBox(height: 12),
           for (final st in Store.stages.skip(1)) Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: SizedBox(height: 56,
             child: FilledButton(
               style: FilledButton.styleFrom(backgroundColor: v.trip == st ? coral : Colors.white, foregroundColor: v.trip == st ? Colors.white : ink,

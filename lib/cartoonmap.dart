@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'liveroom.dart' show liveRoomsEnabled;
 import 'main.dart';
 import 'store.dart';
 
@@ -172,7 +173,7 @@ class _VisitMapPageState extends State<VisitMapPage> with SingleTickerProviderSt
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
           ]),
         ),
-        if (_roomUrl != null) Padding(
+        if (_roomUrl != null && liveRoomsEnabled) Padding(
           padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
           child: DepthCard(color: coral, radius: BorderRadius.circular(22), padding: const EdgeInsets.all(14),
             child: Row(children: [
