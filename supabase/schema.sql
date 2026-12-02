@@ -213,3 +213,141 @@ begin
 revoke execute on function months_due(date,int,date) from public, anon;
 grant execute on function months_due(date,int,date) to authenticated;
 revoke execute on function pay_guard() from public, anon, authenticated;
+
+-- ===== student codes (final versions: patch4 then patch6 replaced the functions) =====
+create table student_codes(
+  id uuid primary key default gen_random_uuid(),
+  student_id uuid not null references students on delete cascade,
+  kind text not null check (kind in ('parent','student')),
+  code_hash bytea not null unique,
+  created_by uuid references profiles,
+  created_at timestamptz not null default now(),
+  expires_at timestamptz not null default now() + interval '7 days',
+  claimed_by uuid, claimed_at timestamptz, revoked_at timestamptz);
+create table code_attempts(id bigserial primary key, uid uuid, ok boolean not null, at timestamptz not null default now());
+create index on code_attempts(at);
+alter table student_codes enable row level security;
+alter table code_attempts enable row level security;
+create policy r_codes on student_codes for select using (my_role()='admin');
+revoke all on student_codes, code_attempts from anon, authenticated;
+grant select (id, student_id, kind, created_at, expires_at, claimed_at, revoked_at) on student_codes to authenticated;
+
+-- Miss Amal makes a code. The plain code is returned once and never stored.
+create function create_student_code(p_student uuid, p_kind text) returns text language plpgsql security definer set search_path=public, extensions as $$
+declare alphabet text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; raw text := ''; b bytea; i int;
+begin
+  if my_role() <> 'admin' then raise exception 'not allowed'; end if;
+  if p_kind not in ('parent','student') then raise exception 'bad kind'; end if;
+  if not exists (select 1 from students where id=p_student and school_id=my_school()) then raise exception 'no such student'; end if;
+  if (select count(*) from student_codes where student_id=p_student and claimed_at is null and revoked_at is null and expires_at>now()) >= 3 then raise exception 'too many open codes'; end if;
+  b := gen_random_bytes(12);
+  for i in 0..11 loop raw := raw || substr(alphabet, (get_byte(b,i) % 32) + 1, 1); end loop;
+  insert into student_codes(student_id,kind,code_hash,created_by) values (p_student,p_kind,digest(raw,'sha256'),auth.uid());
+  insert into audit_log(actor,action,table_name,row_id,detail) values (auth.uid(),'CODE_CREATED','student_codes',p_student::text,jsonb_build_object('kind',p_kind));
+  return substr(raw,1,4)||'-'||substr(raw,5,4)||'-'||substr(raw,9,4);
+end $$;
+
+-- A phone (anonymous session) redeems a code and is linked to that one child.
+create function redeem_student_code(p_code text) returns text language plpgsql security definer set search_path=public, extensions as $$
+declare uid uuid := auth.uid(); c student_codes%rowtype; s students%rowtype; norm text; fails int; gfails int;
+begin
+  if uid is null then raise exception 'not signed in'; end if;
+  if exists (select 1 from profiles where id=uid and role in ('teacher','admin')) then raise exception 'not allowed'; end if;
+  select count(*) into fails from code_attempts where uid=redeem_student_code.uid and not ok and at > now() - interval '15 minutes';
+  select count(*) into gfails from code_attempts where not ok and at > now() - interval '1 hour';
+  if fails >= 5 or gfails >= 200 then raise exception 'locked, try later'; end if;
+  norm := upper(regexp_replace(coalesce(p_code,''), '[^A-Za-z0-9]', '', 'g'));
+  select * into c from student_codes where code_hash = digest(norm,'sha256') and revoked_at is null and claimed_at is null and expires_at > now() for update;
+  if not found or length(norm) <> 12 then
+    insert into code_attempts(uid,ok) values (uid,false); raise exception 'invalid code';
+  end if;
+  select * into s from students where id=c.student_id;
+  insert into profiles(id,school_id,role,full_name) values (uid, s.school_id, case c.kind when 'parent' then 'parent'::user_role else 'student'::user_role end,
+        case c.kind when 'parent' then 'ولي أمر ' || s.full_name else s.full_name end) on conflict (id) do nothing;
+  if c.kind = 'parent' then
+    if (select role from profiles where id=uid) <> 'parent' then raise exception 'not allowed'; end if;
+    insert into parent_students values (uid, s.id) on conflict do nothing;
+  else
+    if (select role from profiles where id=uid) <> 'student' or s.user_id is not null then raise exception 'not allowed'; end if;
+    update students set user_id = uid where id = s.id;
+  end if;
+  update student_codes set claimed_by=uid, claimed_at=now() where id=c.id;
+  insert into code_attempts(uid,ok) values (uid,true);
+  insert into audit_log(actor,action,table_name,row_id,detail) values (uid,'CODE_CLAIMED','student_codes',s.id::text,jsonb_build_object('kind',c.kind));
+  return s.full_name;
+end $$;
+
+-- Miss Amal revokes a code; if it was already used, that phone loses access to the child.
+create function revoke_student_code(p_id uuid) returns void language plpgsql security definer set search_path=public as $$
+declare c student_codes%rowtype;
+begin
+  if my_role() <> 'admin' then raise exception 'not allowed'; end if;
+  select * into c from student_codes where id=p_id and student_id in (select id from students where school_id=my_school());
+  if not found then raise exception 'no such code'; end if;
+  update student_codes set revoked_at = coalesce(revoked_at, now()) where id=p_id;
+  if c.claimed_by is not null then
+    if c.kind='parent' then delete from parent_students where parent_id=c.claimed_by and student_id=c.student_id;
+    else update students set user_id=null where id=c.student_id and user_id=c.claimed_by; end if;
+  end if;
+  insert into audit_log(actor,action,table_name,row_id,detail) values (auth.uid(),'CODE_REVOKED','student_codes',c.student_id::text,jsonb_build_object('id',p_id));
+end $$;
+
+revoke execute on function create_student_code(uuid,text), redeem_student_code(text), revoke_student_code(uuid) from public, anon;
+grant execute on function create_student_code(uuid,text), redeem_student_code(text), revoke_student_code(uuid) to authenticated;
+create or replace function create_student_code(p_student uuid, p_kind text) returns text language plpgsql security definer set search_path=public, extensions as $$
+declare alphabet text := 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; raw text := ''; b bytea; i int;
+begin
+  if my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+  if p_kind not in ('parent','student') then raise exception 'bad kind'; end if;
+  if not exists (select 1 from students where id=p_student and school_id=my_school()) then raise exception 'no such student'; end if;
+  if (select count(*) from student_codes where student_id=p_student and claimed_at is null and revoked_at is null and expires_at>now()) >= 3 then raise exception 'too many open codes'; end if;
+  b := gen_random_bytes(12);
+  for i in 0..11 loop raw := raw || substr(alphabet, (get_byte(b,i) % 32) + 1, 1); end loop;
+  insert into student_codes(student_id,kind,code_hash,created_by) values (p_student,p_kind,digest(raw,'sha256'),auth.uid());
+  insert into audit_log(actor,action,table_name,row_id,detail) values (auth.uid(),'CODE_CREATED','student_codes',p_student::text,jsonb_build_object('kind',p_kind));
+  return substr(raw,1,4)||'-'||substr(raw,5,4)||'-'||substr(raw,9,4);
+end $$;
+
+create or replace function redeem_student_code(p_code text) returns text language plpgsql security definer set search_path=public, extensions as $$
+declare v_uid uuid := auth.uid(); c student_codes%rowtype; s students%rowtype; norm text; fails int; gfails int;
+begin
+  if v_uid is null then raise exception 'not signed in'; end if;
+  if exists (select 1 from profiles where id=v_uid and role in ('teacher','admin')) then raise exception 'not allowed'; end if;
+  select count(*) into fails from code_attempts where code_attempts.uid=v_uid and not ok and at > now() - interval '15 minutes';
+  select count(*) into gfails from code_attempts where not ok and at > now() - interval '1 hour';
+  if fails >= 5 or gfails >= 200 then return 'ERR:locked'; end if; -- returned, not raised, so the attempt log is kept
+  norm := upper(regexp_replace(coalesce(p_code,''), '[^A-Za-z0-9]', '', 'g'));
+  select * into c from student_codes where code_hash = digest(norm,'sha256') and revoked_at is null and claimed_at is null and expires_at > now() for update;
+  if not found or length(norm) <> 12 then
+    insert into code_attempts(uid,ok) values (v_uid,false); return 'ERR:invalid';
+  end if;
+  select * into s from students where id=c.student_id;
+  insert into profiles(id,school_id,role,full_name) values (v_uid, s.school_id, case c.kind when 'parent' then 'parent'::user_role else 'student'::user_role end,
+        case c.kind when 'parent' then 'ولي أمر ' || s.full_name else s.full_name end) on conflict (id) do nothing;
+  if c.kind = 'parent' then
+    if (select role from profiles where id=v_uid) <> 'parent' then raise exception 'not allowed'; end if;
+    insert into parent_students values (v_uid, s.id) on conflict do nothing;
+  else
+    if (select role from profiles where id=v_uid) <> 'student' or s.user_id is not null then raise exception 'not allowed'; end if;
+    update students set user_id = v_uid where id = s.id;
+  end if;
+  update student_codes set claimed_by=v_uid, claimed_at=now() where id=c.id;
+  insert into code_attempts(uid,ok) values (v_uid,true);
+  insert into audit_log(actor,action,table_name,row_id,detail) values (v_uid,'CODE_CLAIMED','student_codes',s.id::text,jsonb_build_object('kind',c.kind));
+  return s.full_name;
+end $$;
+
+create or replace function revoke_student_code(p_id uuid) returns void language plpgsql security definer set search_path=public as $$
+declare c student_codes%rowtype;
+begin
+  if my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+  select * into c from student_codes where id=p_id and student_id in (select id from students where school_id=my_school());
+  if not found then raise exception 'no such code'; end if;
+  update student_codes set revoked_at = coalesce(revoked_at, now()) where id=p_id;
+  if c.claimed_by is not null then
+    if c.kind='parent' then delete from parent_students where parent_id=c.claimed_by and student_id=c.student_id;
+    else update students set user_id=null where id=c.student_id and user_id=c.claimed_by; end if;
+  end if;
+  insert into audit_log(actor,action,table_name,row_id,detail) values (auth.uid(),'CODE_REVOKED','student_codes',c.student_id::text,jsonb_build_object('id',p_id));
+end $$;
+
