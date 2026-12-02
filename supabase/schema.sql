@@ -511,3 +511,10 @@ begin
   insert into audit_log(actor,action,table_name,row_id,detail) values (nuid,'CODE_CLAIMED','student_codes',s.id::text,jsonb_build_object('kind',c.kind,'shadow',true));
   return json_build_object('status','login','email',em,'name',s.full_name)::text;
 end $$;
+
+-- live whiteboard: one secret channel token per student (channel name board:<token>).
+-- students.board_token is covered by the existing r_students select policy:
+-- teacher reads every student in her school, a student reads only their own row,
+-- so only the teacher and that one student ever see the token. Nothing is stored;
+-- strokes are ephemeral Supabase Realtime broadcast messages on that channel.
+alter table students add column if not exists board_token uuid not null default gen_random_uuid();

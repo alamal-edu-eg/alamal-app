@@ -1,6 +1,7 @@
 import 'package:audioplayers/audioplayers.dart';
 import 'package:flutter/material.dart';
 import 'main.dart';
+import 'board.dart';
 import 'store.dart';
 
 /// Spoken welcome. A pre-recorded Egyptian Arabic clip bundled in the app (works on any phone, no internet, no cost).
@@ -211,6 +212,7 @@ class TeacherHome extends StatelessWidget {
               _tile(c, Icons.groups_rounded, 'الطلاب', 'إضافة وعرض', teal, const StudentsPage()),
               _tile(c, Icons.payments_rounded, 'المصاريف', 'مدفوع ومتبقي', sky, const FeesPage()),
               _tile(c, Icons.quiz_rounded, 'بنك الأسئلة', 'أسئلة الأطفال', const Color(0xFF9B6BFF), const QuestionsPage()),
+              _tile(c, Icons.draw_rounded, 'السبورة', 'اكتبي للطالب لايف', const Color(0xFFF2B705), const BoardTeacherPage()),
             ]),
           ])));
         }))),

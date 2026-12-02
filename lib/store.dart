@@ -36,7 +36,7 @@ ClaimResult parseClaim(String body) {
 class Subject { final String id, name; final IconData icon; final Color color; const Subject(this.id, this.name, this.icon, this.color); }
 class Question { final String id, subject, prompt, visual; final List<String> options; final int correct;
   const Question(this.id, this.subject, this.prompt, this.visual, this.options, this.correct); }
-class Student { final String id, name, className; const Student(this.id, this.name, this.className); }
+class Student { final String id, name, className; final String boardToken; const Student(this.id, this.name, this.className, [this.boardToken = '']); }
 class Payment { final String student; final int piastres; final String method; Payment(this.student, this.piastres, this.method); }
 class Account { final String email, pass, role, name; final List<String> kids; const Account(this.email, this.pass, this.role, this.name, [this.kids = const []]); }
 class Visit { final String student; String trip; String? zone; Visit(this.student, this.trip); }
@@ -127,8 +127,8 @@ class Store extends ChangeNotifier {
     try {
       final p = await Supabase.instance.client.from('profiles').select('role, full_name').eq('id', u.id).single();
       me = Account(u.email ?? '', '', p['role'] as String, (p['full_name'] as String?) ?? '');
-      final rows = await Supabase.instance.client.from('students').select('id, full_name') as List;
-      final list = [for (final r in rows) Student(r['id'] as String, (r['full_name'] as String?) ?? '', '')];
+      final rows = await Supabase.instance.client.from('students').select('id, full_name, board_token') as List;
+      final list = [for (final r in rows) Student(r['id'] as String, (r['full_name'] as String?) ?? '', '', (r['board_token'] as String?) ?? '')];
       if (list.isNotEmpty) { students..clear()..addAll(list); kid = list.first; }
       notifyListeners();
       return null;

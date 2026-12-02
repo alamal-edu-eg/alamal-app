@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'home.dart';
+import 'board.dart';
 import 'store.dart';
 
 Future<void> main() async {
@@ -115,6 +116,16 @@ class StudentHome extends StatelessWidget {
             GridView.count(
               crossAxisCount: (MediaQuery.of(c).size.width / 300).floor().clamp(2, 4), shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 12, crossAxisSpacing: 12,
               children: [
+                InkWell(
+                  onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => const BoardViewPage())),
+                  child: Container(
+                    decoration: BoxDecoration(color: coral, borderRadius: BorderRadius.circular(28)),
+                    child: const Column(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      Icon(Icons.draw_rounded, size: 58, color: Colors.white),
+                      Text('السبورة', style: TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
+                    ]),
+                  ),
+                ),
                 for (final s in store.subjects)
                   InkWell(
                     onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => QuizPage(s))),
