@@ -1,0 +1,133 @@
+-- Al-Amal schema. Free Supabase plan. Money in integer piastres. RLS on every table.
+create extension if not exists pgcrypto;
+
+create type user_role as enum ('admin','teacher','parent','student');
+
+-- the school (one row)
+create table schools(id uuid primary key default gen_random_uuid(), name text not null);
+
+create table profiles(
+  id uuid primary key references auth.users on delete cascade,
+  school_id uuid not null references schools,
+  role user_role not null,
+  full_name text not null check (length(full_name) between 2 and 80),
+  created_at timestamptz default now());
+
+create table classes(id uuid primary key default gen_random_uuid(), school_id uuid not null references schools,
+  name text not null, teacher_id uuid references profiles);
+
+create table students(id uuid primary key default gen_random_uuid(), school_id uuid not null references schools,
+  class_id uuid references classes, full_name text not null, user_id uuid references profiles,
+  zone_id uuid, home_note text, active boolean default true);
+
+create table parent_students(parent_id uuid references profiles on delete cascade,
+  student_id uuid references students on delete cascade, primary key(parent_id, student_id));
+
+create table subjects(id uuid primary key default gen_random_uuid(), school_id uuid not null references schools,
+  name text not null, icon text);
+
+create table questions(id uuid primary key default gen_random_uuid(), school_id uuid not null references schools,
+  subject_id uuid references subjects, prompt text not null, options text[] not null check (array_length(options,2) between 2 and 4),
+  correct_index int not null, image_path text, active boolean default true, created_by uuid references profiles);
+
+create table attempts(id uuid primary key default gen_random_uuid(), student_id uuid not null references students,
+  subject_id uuid references subjects, game text not null, correct int not null check(correct>=0), total int not null check(total>0),
+  stars int not null check (stars between 0 and 3), created_at timestamptz default now());
+
+create table attendance(student_id uuid references students, day date, status text check (status in ('present','absent','late')),
+  primary key(student_id, day));
+
+create table fee_plans(student_id uuid primary key references students, total_piastres bigint not null check(total_piastres>=0), due_day int check(due_day between 1 and 28));
+create table fee_payments(id uuid primary key default gen_random_uuid(), student_id uuid not null references students,
+  amount_piastres bigint not null check(amount_piastres<>0), method text not null check (method in ('cash','wallet','instapay','reversal')),
+  note text, client_token uuid not null unique, -- unique token blocks double taps
+  created_by uuid references profiles, created_at timestamptz default now());
+create table audit_log(id bigserial primary key, actor uuid, action text not null, table_name text not null, row_id text, detail jsonb, at timestamptz default now());
+
+-- admin-defined areas, no paid geocoding
+create table zones(id uuid primary key default gen_random_uuid(), school_id uuid not null references schools, name text not null,
+  lat double precision, lon double precision, radius_m int default 800);
+create table sessions(id uuid primary key default gen_random_uuid(), school_id uuid not null references schools,
+  student_id uuid not null references students, teacher_id uuid not null references profiles,
+  starts_at timestamptz not null, topic text,
+  trip_status text not null default 'scheduled' check (trip_status in ('scheduled','on_way','approaching','near','below','arrived','started','finished','cancelled')),
+  zone_name text, share_location boolean not null default false, updated_at timestamptz default now());
+-- live position lives in its own table so RLS can gate it per visit
+create table session_locations(session_id uuid primary key references sessions on delete cascade, lat double precision not null, lon double precision not null, updated_at timestamptz default now());
+create index on sessions(student_id, starts_at);
+
+-- helpers
+create function my_school() returns uuid language sql stable security definer set search_path=public as $$ select school_id from profiles where id=auth.uid() $$;
+create function my_role() returns user_role language sql stable security definer set search_path=public as $$ select role from profiles where id=auth.uid() $$;
+create function my_kids() returns setof uuid language sql stable security definer set search_path=public as $$
+  select student_id from parent_students where parent_id=auth.uid()
+  union select id from students where user_id=auth.uid() $$;
+
+do $$ declare t text; begin
+ foreach t in array array['schools','profiles','classes','students','parent_students','subjects','questions','attempts','attendance','fee_plans','fee_payments','audit_log','zones','sessions','session_locations']
+ loop execute format('alter table %I enable row level security', t); end loop; end $$;
+
+-- staff of the school read school content
+create policy r_school on schools for select using (id=my_school());
+create policy r_profiles on profiles for select using (id=auth.uid() or (school_id=my_school() and my_role() in ('admin','teacher')));
+create policy r_classes on classes for select using (school_id=my_school());
+create policy w_classes on classes for all using (school_id=my_school() and my_role()='admin') with check (school_id=my_school() and my_role()='admin');
+create policy r_students on students for select using (school_id=my_school() and (my_role() in ('admin','teacher') or id in (select my_kids())));
+create policy w_students on students for all using (school_id=my_school() and my_role()='admin') with check (school_id=my_school() and my_role()='admin');
+create policy r_ps on parent_students for select using (parent_id=auth.uid() or my_role()='admin');
+create policy w_ps on parent_students for all using (my_role()='admin') with check (my_role()='admin');
+create policy r_subjects on subjects for select using (school_id=my_school());
+create policy w_subjects on subjects for all using (school_id=my_school() and my_role() in ('admin','teacher')) with check (school_id=my_school() and my_role() in ('admin','teacher'));
+create policy r_questions on questions for select using (school_id=my_school());
+create policy w_questions on questions for all using (school_id=my_school() and my_role() in ('admin','teacher')) with check (school_id=my_school() and my_role() in ('admin','teacher'));
+create policy r_attempts on attempts for select using (student_id in (select my_kids()) or my_role() in ('admin','teacher'));
+create policy w_attempts on attempts for insert with check (student_id in (select id from students where user_id=auth.uid()));
+create policy r_att on attendance for select using (student_id in (select my_kids()) or my_role() in ('admin','teacher'));
+create policy w_att on attendance for all using (my_role() in ('admin','teacher')) with check (my_role() in ('admin','teacher'));
+-- fees: parents read only their own child; only admin writes; no update/delete policy = append only
+create policy r_plan on fee_plans for select using (student_id in (select my_kids()) or my_role()='admin');
+create policy w_plan on fee_plans for all using (my_role()='admin') with check (my_role()='admin');
+create policy r_pay on fee_payments for select using (student_id in (select my_kids()) or my_role()='admin');
+create policy i_pay on fee_payments for insert with check (my_role()='admin' and created_by=auth.uid());
+create policy r_audit on audit_log for select using (my_role()='admin');
+create policy r_zones on zones for select using (school_id=my_school());
+create policy w_zones on zones for all using (school_id=my_school() and my_role()='admin') with check (school_id=my_school() and my_role()='admin');
+-- parents see only their own child's session, and live position only while the trip is active
+create policy r_sess on sessions for select using (school_id=my_school() and (my_role()='admin' or teacher_id=auth.uid() or student_id in (select my_kids())));
+create policy i_sess on sessions for insert with check (school_id=my_school() and my_role()='admin');
+create policy u_sess on sessions for update using (school_id=my_school() and (my_role()='admin' or teacher_id=auth.uid())) with check (school_id=my_school());
+
+-- Location rule: shared only after the teacher taps "on my way" for THAT visit, hidden once it ends.
+create function sync_share() returns trigger language plpgsql as $$ begin
+  new.share_location := new.trip_status in ('on_way','approaching','near','below','arrived');
+  if not new.share_location then delete from session_locations where session_id=new.id; end if;
+  return new; end $$;
+create trigger t_share before insert or update of trip_status on sessions for each row execute function sync_share();
+create policy r_loc on session_locations for select using (
+  exists (select 1 from sessions s where s.id=session_id and s.share_location and (my_role()='admin' or s.teacher_id=auth.uid() or s.student_id in (select my_kids()))));
+create policy w_loc on session_locations for all using (
+  exists (select 1 from sessions s where s.id=session_id and s.teacher_id=auth.uid() and s.share_location))
+  with check (exists (select 1 from sessions s where s.id=session_id and s.teacher_id=auth.uid() and s.share_location));
+
+-- audit trigger for money and plans
+create function audit() returns trigger language plpgsql security definer set search_path=public as $$
+begin insert into audit_log(actor,action,table_name,row_id,detail) values(auth.uid(),tg_op,tg_table_name,coalesce(new.student_id::text,''),to_jsonb(new)); return new; end $$;
+create trigger a_pay after insert on fee_payments for each row execute function audit();
+create trigger a_plan after insert or update on fee_plans for each row execute function audit();
+
+-- balance view (security invoker so RLS applies)
+create view fee_balance with (security_invoker=true) as
+ select p.student_id, p.total_piastres, coalesce(sum(f.amount_piastres),0) paid,
+        p.total_piastres - coalesce(sum(f.amount_piastres),0) remaining
+ from fee_plans p left join fee_payments f using(student_id) group by p.student_id, p.total_piastres;
+
+-- API access (project created with "grant to new tables automatically" OFF)
+grant usage on schema public to anon, authenticated;
+grant select, insert, update, delete on all tables in schema public to authenticated;
+revoke update, delete on fee_payments from authenticated;
+revoke update, delete, insert on audit_log from authenticated;
+revoke insert, update, delete on session_locations from authenticated; -- re-granted below, RLS gates it
+grant insert, update, delete on session_locations to authenticated;
+revoke all on all tables in schema public from anon;
+revoke execute on function my_school(), my_role(), my_kids() from public, anon;
+grant execute on function my_school(), my_role(), my_kids() to authenticated;

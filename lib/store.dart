@@ -1,0 +1,149 @@
+import 'dart:math';
+import 'package:flutter/material.dart';
+
+class Subject { final String id, name, emoji; final Color color; const Subject(this.id, this.name, this.emoji, this.color); }
+class Question { final String id, subject, prompt, visual; final List<String> options; final int correct;
+  const Question(this.id, this.subject, this.prompt, this.visual, this.options, this.correct); }
+class Student { final String id, name, className; const Student(this.id, this.name, this.className); }
+class Payment { final String student; final int piastres; final String method; Payment(this.student, this.piastres, this.method); }
+class Visit { final String student; String trip; String? zone; Visit(this.student, this.trip); }
+class Balance { final int total, paid; final bool late; Balance(this.total, this.paid, this.late); int get remaining => total - paid; }
+
+String egp(int piastres) {
+  final p = piastres < 0 ? 0 : piastres;
+  final whole = p ~/ 100, rest = p % 100;
+  final s = whole.toString().replaceAllMapped(RegExp(r'\B(?=(\d{3})+(?!\d))'), (m) => ',');
+  return rest == 0 ? '$s جنيه' : '$s.${rest.toString().padLeft(2, '0')} جنيه';
+}
+
+/// Demo in-memory store. Replaced by a Supabase-backed repository once the project exists.
+class Store extends ChangeNotifier {
+  int stars = 12;
+  String bus = 'on_way';
+  final subjects = const [
+    Subject('ar', 'حروفي', '🔤', Color(0xFFFF6F59)),
+    Subject('num', 'أرقامي', '🔢', Color(0xFF1FB5A8)),
+    Subject('col', 'ألواني', '🎨', Color(0xFF5B8DEF)),
+    Subject('ani', 'حيواناتي', '🦁', Color(0xFF9B6BFF)),
+  ];
+  final List<Question> questions = [
+    const Question('1', 'ar', 'أي حرف يبدأ به "بطة"؟', '🦆', ['ب', 'ت', 'م'], 0),
+    const Question('2', 'ar', 'أي حرف يبدأ به "قمر"؟', '🌙', ['ك', 'ق', 'ف'], 1),
+    const Question('3', 'num', 'كام تفاحة؟', '🍎🍎🍎', ['٢', '٣', '٤'], 1),
+    const Question('4', 'num', 'كام نجمة؟', '⭐⭐⭐⭐⭐', ['٤', '٦', '٥'], 2),
+    const Question('5', 'col', 'ما لون الشمس؟', '☀️', ['أصفر', 'أزرق', 'أخضر'], 0),
+    const Question('6', 'ani', 'مين بيقول ميو؟', '🐱', ['كلب', 'قطة', 'بقرة'], 1),
+  ];
+  final students = <Student>[Student('s1', 'محمد أحمد', 'تأسيس ١'), Student('s2', 'أحمد سامي', 'تأسيس ١'), Student('s3', 'منى خالد', 'تأسيس ٢')];
+  Student kid = const Student('s1', 'محمد أحمد', 'تأسيس ١');
+  final Map<String, int> plan = {'s1': 600000, 's2': 600000, 's3': 750000};
+  final List<Payment> payments = [Payment('s1', 200000, 'cash'), Payment('s3', 750000, 'wallet')];
+  final List<String> audit = ['تسجيل 2,000 جنيه كاش: محمد أحمد', 'تسجيل 7,500 جنيه محفظة: منى خالد'];
+
+  /// Every 12 hours (same for all devices: epoch/12h) the kid gets a fresh set: generated number questions
+  /// plus a rotated pick from the teacher's bank. No server, no API, works offline.
+  static int get window => DateTime.now().toUtc().millisecondsSinceEpoch ~/ (12 * 3600 * 1000);
+  List<Question> questionsFor(Subject s, {int? win}) {
+    final w = win ?? window;
+    final bank = questions.where((q) => q.subject == s.id).toList();
+    final r = _Rng(w * 31 + s.id.hashCode);
+    final out = <Question>[];
+    final pool = [...bank];
+    for (var i = pool.length - 1; i > 0; i--) { final j = r.next(i + 1); final t = pool[i]; pool[i] = pool[j]; pool[j] = t; }
+    out.addAll(pool.take(5));
+    if (s.id == 'num') {
+      const ar = ['٠', '١', '٢', '٣', '٤', '٥', '٦', '٧', '٨', '٩', '١٠'];
+      for (var k = 0; k < 4; k++) {
+        final n = 1 + r.next(9); final opts = <int>{n};
+        while (opts.length < 3) { opts.add(1 + r.next(10)); }
+        final l = opts.toList()..shuffle(_Shuf(r));
+        const em = ['🍎', '⭐', '🎈', '🐟'];
+        out.add(Question('g$w-$k', 'num', 'كام عدد؟', em[r.next(4)] * n, l.map((e) => ar[e]).toList(), l.indexOf(n)));
+      }
+    }
+    return out;
+  }
+  void pickKid(Student k) { kid = k; notifyListeners(); }
+  void addStars(int n) { stars += n; notifyListeners(); }
+  String? addQuestion(String subject, String prompt, List<String> opts, int correct) {
+    final o = opts.map((e) => e.trim()).where((e) => e.isNotEmpty).toList();
+    if (prompt.trim().length < 3) return 'اكتب نص السؤال';
+    if (o.length < 2) return 'اكتب اختيارين على الأقل';
+    if (o.toSet().length != o.length) return 'الاختيارات مكررة';
+    if (correct >= o.length) return 'اختار الإجابة الصحيحة';
+    questions.add(Question('q${questions.length + 1}', subject, prompt.trim(), '❓', o, correct));
+    audit.add('إضافة سؤال: ${prompt.trim()}');
+    notifyListeners();
+    return null;
+  }
+  String? addStudent(String name, String cls, String zone) {
+    if (name.trim().length < 2) return 'اكتب اسم الطالب';
+    if (students.any((x) => x.name == name.trim())) return 'الاسم موجود بالفعل';
+    students.add(Student('s${students.length + 1}', name.trim(), cls));
+    audit.add('إضافة طالب: ${name.trim()} ($zone)');
+    notifyListeners();
+    return null;
+  }
+  void removeQuestion(Question q) { questions.remove(q); audit.add('حذف سؤال: ${q.prompt}'); notifyListeners(); }
+  Balance balance(Student s) {
+    final paid = payments.where((p) => p.student == s.id).fold<int>(0, (a, p) => a + p.piastres);
+    return Balance(plan[s.id] ?? 0, paid, s.id == 's2' && paid < (plan[s.id] ?? 0));
+  }
+  /// Returns an error message in Arabic, or null on success. Amount parsed exactly into piastres.
+  String? addPayment(Student s, String raw, String method) {
+    final t = raw.trim();
+    if (t.isEmpty) return 'اكتب المبلغ';
+    final m = RegExp(r'^(\d{1,7})(?:\.(\d{1,2}))?$').firstMatch(t);
+    if (m == null) return 'مبلغ غير صحيح';
+    final p = int.parse(m.group(1)!) * 100 + int.parse((m.group(2) ?? '').padRight(2, '0'));
+    if (p <= 0) return 'المبلغ لازم يكون أكبر من صفر';
+    if (p > balance(s).remaining) return 'المبلغ أكبر من المتبقي (${egp(balance(s).remaining)})';
+    payments.add(Payment(s.id, p, method));
+    audit.add('تسجيل ${egp(p)} ${{'cash': 'كاش', 'wallet': 'محفظة', 'instapay': 'إنستاباي'}[method]}: ${s.name}');
+    notifyListeners();
+    return null;
+  }
+  // Teacher trip to the student's home. Stages set by tapping (step 1), GPS later (step 2).
+  static const stages = ['scheduled', 'on_way', 'approaching', 'near', 'below', 'arrived', 'started', 'finished'];
+  static const stageLabel = {
+    'scheduled': 'مجدولة', 'on_way': 'في الطريق', 'approaching': 'تقترب', 'near': 'قربت توصل',
+    'below': 'تحت البيت', 'arrived': 'وصلت', 'started': 'الحصة بدأت', 'finished': 'الحصة خلصت',
+  };
+  final zones = const ['سيجر', 'الشون', 'الجمهورية', 'المحطة', 'الأوقاف'];
+  static const mapCenter = (30.9704, 31.1669); // El-Mahalla El-Kubra, approx. center, for the OSM map
+  String teacherName = 'ميس أمل';
+  // Today's route, in the order Miss Amal sets (she can reorder during the day).
+  final List<Visit> route = [Visit('s1', 'on_way'), Visit('s2', 'scheduled'), Visit('s3', 'scheduled')];
+  Visit visitOf(Student s) => route.firstWhere((v) => v.student == s.id);
+  Student byId(String id) => students.firstWhere((x) => x.id == id);
+  void reorder(int a, int b) { if (b > a) b--; route.insert(b, route.removeAt(a)); audit.add('تغيير ترتيب الزيارات'); notifyListeners(); }
+  void setTrip(Visit v, String st, {String? zone}) {
+    if (v.trip == 'finished' || v.trip == st) return; // no repeat taps
+    v.trip = st; v.zone = st == 'approaching' ? zone : null;
+    audit.add('${byId(v.student).name}: ${stageLabel[st]}${v.zone != null ? ' (${v.zone})' : ''}');
+    if (st == 'finished') { // next parent sees "on the way"
+      final n = route.indexOf(v) + 1;
+      if (n < route.length && route[n].trip == 'scheduled') route[n].trip = 'on_way';
+    }
+    notifyListeners();
+  }
+  String tripText(Visit v) {
+    final t = teacherName;
+    switch (v.trip) {
+      case 'scheduled': return 'دور ${byId(v.student).name} لسه مجاء. هنبلغكم لما $t تتحرك';
+      case 'on_way': return '$t في الطريق إليكم';
+      case 'approaching': return '$t تقترب${v.zone != null ? ' في منطقة ${v.zone}' : ''}';
+      case 'near': return '$t قربت توصل';
+      case 'below': return '$t تحت البيت';
+      case 'arrived': return '$t وصلت وداخلة على البيت';
+      case 'started': return 'الحصة بدأت مع $t';
+      default: return 'الحصة خلصت. شكراً لكم';
+    }
+  }
+  Color tripColor(Visit v) => v.trip == 'scheduled' ? Colors.grey : (v.trip == 'finished' ? const Color(0xFF1FB5A8) : const Color(0xFF5B8DEF));
+}
+
+final store = Store();
+
+class _Rng { int _s; _Rng(int seed) : _s = seed & 0x7fffffff; int next(int n) { _s = (_s * 1103515245 + 12345) & 0x7fffffff; return (_s >> 8) % n; } }
+class _Shuf implements Random { final _Rng r; _Shuf(this.r); @override int nextInt(int max) => r.next(max); @override bool nextBool() => r.next(2) == 1; @override double nextDouble() => r.next(1000) / 1000; }
