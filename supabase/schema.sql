@@ -351,3 +351,163 @@ begin
   insert into audit_log(actor,action,table_name,row_id,detail) values (auth.uid(),'CODE_REVOKED','student_codes',c.student_id::text,jsonb_build_object('id',p_id));
 end $$;
 
+
+-- ===== code-only login (shadow accounts): the code is the password; no sign-up, no anonymous sessions =====
+-- Code-only login: a valid code becomes a shadow account (no sign-up, no email, no anonymous session).
+-- The code IS the password; the email is derived from the code and returned once to the app.
+alter table code_attempts add column if not exists tried text;
+
+create or replace function claim_student_code(p_code text) returns text
+language plpgsql security definer set search_path=public, extensions, auth as $$
+declare c student_codes%rowtype; s students%rowtype; norm text; gfails int; tfails int; ufails int;
+  v_uid uuid := auth.uid(); nuid uuid; em text;
+begin
+  norm := upper(regexp_replace(coalesce(p_code,''), '[^A-Za-z0-9]', '', 'g'));
+  select count(*) into gfails from code_attempts where not ok and at > now() - interval '1 hour';
+  if gfails >= 300 then return 'ERR:locked'; end if;
+  select count(*) into tfails from code_attempts where tried = norm and not ok and at > now() - interval '15 minutes';
+  if tfails >= 8 then return 'ERR:locked'; end if;
+  if v_uid is not null then
+    if exists (select 1 from profiles where id=v_uid and role in ('teacher','admin')) then return 'ERR:not_allowed'; end if;
+    select count(*) into ufails from code_attempts where uid=v_uid and not ok and at > now() - interval '15 minutes';
+    if ufails >= 5 then return 'ERR:locked'; end if;
+  end if;
+  select * into c from student_codes where code_hash = digest(norm,'sha256') and revoked_at is null and claimed_at is null and expires_at > now() for update;
+  if not found or length(norm) <> 12 then
+    insert into code_attempts(uid,ok,tried) values (v_uid,false,norm); return 'ERR:invalid';
+  end if;
+  select * into s from students where id=c.student_id;
+
+  if v_uid is not null then
+    -- already signed in (e.g. a parent adding a second child): link to this account
+    if c.kind = 'parent' then
+      if (select role from profiles where id=v_uid) <> 'parent' then return 'ERR:not_allowed'; end if;
+      insert into parent_students values (v_uid, s.id) on conflict do nothing;
+    else
+      if (select role from profiles where id=v_uid) <> 'student' or s.user_id is not null then return 'ERR:not_allowed'; end if;
+      update students set user_id = v_uid where id = s.id;
+    end if;
+    update student_codes set claimed_by=v_uid, claimed_at=now() where id=c.id;
+    insert into code_attempts(uid,ok,tried) values (v_uid,true,norm);
+    insert into audit_log(actor,action,table_name,row_id,detail) values (v_uid,'CODE_CLAIMED','student_codes',s.id::text,jsonb_build_object('kind',c.kind));
+    return json_build_object('status','linked','name',s.full_name)::text;
+  end if;
+
+  -- fresh phone with only a code: build the shadow account
+  if c.kind = 'student' and s.user_id is not null then
+    insert into code_attempts(uid,ok,tried) values (null,false,norm); return 'ERR:invalid';
+  end if;
+  nuid := gen_random_uuid();
+  em := case c.kind when 'parent' then 'p' else 's' end || lower(norm) || '@alamal-edu-eg.github.io';
+  insert into auth.users(instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+      raw_app_meta_data, raw_user_meta_data, created_at, updated_at, is_anonymous)
+    values ('00000000-0000-0000-0000-000000000000', nuid, 'authenticated', 'authenticated', em,
+      crypt(norm, gen_salt('bf')), now(),
+      '{"provider":"email","providers":["email"]}', '{}', now(), now(), false);
+  insert into auth.identities(id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+    values (gen_random_uuid(), nuid, em,
+      jsonb_build_object('sub', nuid::text, 'email', em, 'email_verified', true, 'phone_verified', false),
+      'email', now(), now(), now());
+  insert into profiles(id,school_id,role,full_name) values (nuid, s.school_id,
+      case c.kind when 'parent' then 'parent'::user_role else 'student'::user_role end,
+      case c.kind when 'parent' then 'ولي أمر ' || s.full_name else s.full_name end);
+  if c.kind = 'parent' then
+    insert into parent_students values (nuid, s.id) on conflict do nothing;
+  else
+    update students set user_id = nuid where id = s.id;
+  end if;
+  update student_codes set claimed_by=nuid, claimed_at=now() where id=c.id;
+  insert into code_attempts(uid,ok,tried) values (nuid,true,norm);
+  insert into audit_log(actor,action,table_name,row_id,detail) values (nuid,'CODE_CLAIMED','student_codes',s.id::text,jsonb_build_object('kind',c.kind,'shadow',true));
+  return json_build_object('status','login','email',em,'name',s.full_name)::text;
+end $$;
+
+revoke all on function claim_student_code(text) from public;
+grant execute on function claim_student_code(text) to anon, authenticated;
+
+-- revoke now also kills the shadow login so the phone loses access immediately
+create or replace function revoke_student_code(p_id uuid) returns void language plpgsql security definer set search_path=public, auth as $$
+declare c student_codes%rowtype;
+begin
+  if my_role() is distinct from 'admin' then raise exception 'not allowed'; end if;
+  select * into c from student_codes where id=p_id and student_id in (select id from students where school_id=my_school());
+  if not found then raise exception 'no such code'; end if;
+  update student_codes set revoked_at = coalesce(revoked_at, now()) where id=p_id;
+  if c.claimed_by is not null then
+    if c.kind='parent' then delete from parent_students where parent_id=c.claimed_by and student_id=c.student_id;
+    else update students set user_id=null where id=c.student_id and user_id=c.claimed_by; end if;
+    delete from auth.users where id=c.claimed_by and email like '%@alamal-edu-eg.github.io';
+  end if;
+  insert into audit_log(actor,action,table_name,row_id,detail) values (auth.uid(),'CODE_REVOKED','student_codes',c.student_id::text,jsonb_build_object('id',p_id));
+end $$;
+
+-- gotrue scans token columns as strings; NULL breaks password grant, so '' everywhere (final claim function below)
+-- gotrue scans token columns as plain strings; NULL breaks password grant. Use '' everywhere.
+update auth.users set confirmation_token='', recovery_token='', email_change_token_new='', email_change_token_current='',
+  email_change='', reauthentication_token='', phone_change='', phone_change_token=''
+ where email like '%@alamal-edu-eg.github.io';
+
+create or replace function claim_student_code(p_code text) returns text
+language plpgsql security definer set search_path=public, extensions, auth as $$
+declare c student_codes%rowtype; s students%rowtype; norm text; gfails int; tfails int; ufails int;
+  v_uid uuid := auth.uid(); nuid uuid; em text;
+begin
+  norm := upper(regexp_replace(coalesce(p_code,''), '[^A-Za-z0-9]', '', 'g'));
+  select count(*) into gfails from code_attempts where not ok and at > now() - interval '1 hour';
+  if gfails >= 300 then return 'ERR:locked'; end if;
+  select count(*) into tfails from code_attempts where tried = norm and not ok and at > now() - interval '15 minutes';
+  if tfails >= 8 then return 'ERR:locked'; end if;
+  if v_uid is not null then
+    if exists (select 1 from profiles where id=v_uid and role in ('teacher','admin')) then return 'ERR:not_allowed'; end if;
+    select count(*) into ufails from code_attempts where uid=v_uid and not ok and at > now() - interval '15 minutes';
+    if ufails >= 5 then return 'ERR:locked'; end if;
+  end if;
+  select * into c from student_codes where code_hash = digest(norm,'sha256') and revoked_at is null and claimed_at is null and expires_at > now() for update;
+  if not found or length(norm) <> 12 then
+    insert into code_attempts(uid,ok,tried) values (v_uid,false,norm); return 'ERR:invalid';
+  end if;
+  select * into s from students where id=c.student_id;
+
+  if v_uid is not null then
+    if c.kind = 'parent' then
+      if (select role from profiles where id=v_uid) <> 'parent' then return 'ERR:not_allowed'; end if;
+      insert into parent_students values (v_uid, s.id) on conflict do nothing;
+    else
+      if (select role from profiles where id=v_uid) <> 'student' or s.user_id is not null then return 'ERR:not_allowed'; end if;
+      update students set user_id = v_uid where id = s.id;
+    end if;
+    update student_codes set claimed_by=v_uid, claimed_at=now() where id=c.id;
+    insert into code_attempts(uid,ok,tried) values (v_uid,true,norm);
+    insert into audit_log(actor,action,table_name,row_id,detail) values (v_uid,'CODE_CLAIMED','student_codes',s.id::text,jsonb_build_object('kind',c.kind));
+    return json_build_object('status','linked','name',s.full_name)::text;
+  end if;
+
+  if c.kind = 'student' and s.user_id is not null then
+    insert into code_attempts(uid,ok,tried) values (null,false,norm); return 'ERR:invalid';
+  end if;
+  nuid := gen_random_uuid();
+  em := case c.kind when 'parent' then 'p' else 's' end || lower(norm) || '@alamal-edu-eg.github.io';
+  insert into auth.users(instance_id, id, aud, role, email, encrypted_password, email_confirmed_at,
+      confirmation_token, recovery_token, email_change_token_new, email_change_token_current, email_change,
+      reauthentication_token, phone_change, phone_change_token,
+      raw_app_meta_data, raw_user_meta_data, created_at, updated_at, is_anonymous)
+    values ('00000000-0000-0000-0000-000000000000', nuid, 'authenticated', 'authenticated', em,
+      crypt(norm, gen_salt('bf')), now(), '', '', '', '', '', '', '', '',
+      '{"provider":"email","providers":["email"]}', '{}', now(), now(), false);
+  insert into auth.identities(id, user_id, provider_id, identity_data, provider, last_sign_in_at, created_at, updated_at)
+    values (gen_random_uuid(), nuid, em,
+      jsonb_build_object('sub', nuid::text, 'email', em, 'email_verified', true, 'phone_verified', false),
+      'email', now(), now(), now());
+  insert into profiles(id,school_id,role,full_name) values (nuid, s.school_id,
+      case c.kind when 'parent' then 'parent'::user_role else 'student'::user_role end,
+      case c.kind when 'parent' then 'ولي أمر ' || s.full_name else s.full_name end);
+  if c.kind = 'parent' then
+    insert into parent_students values (nuid, s.id) on conflict do nothing;
+  else
+    update students set user_id = nuid where id = s.id;
+  end if;
+  update student_codes set claimed_by=nuid, claimed_at=now() where id=c.id;
+  insert into code_attempts(uid,ok,tried) values (nuid,true,norm);
+  insert into audit_log(actor,action,table_name,row_id,detail) values (nuid,'CODE_CLAIMED','student_codes',s.id::text,jsonb_build_object('kind',c.kind,'shadow',true));
+  return json_build_object('status','login','email',em,'name',s.full_name)::text;
+end $$;
