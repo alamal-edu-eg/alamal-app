@@ -217,13 +217,13 @@ class TeacherHome extends StatelessWidget {
           ])));
         }))),
       );
-  Widget _stat(IconData e, String n, String l, Color col, {bool dark = false}) => Expanded(child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14), decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(22)),
-        child: Column(children: [Icon(e, size: 30, color: dark ? ink : Colors.white), Text(n, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: dark ? ink : Colors.white)), Text(l, style: TextStyle(fontSize: 13, color: dark ? ink : Colors.white70))])));
-  Widget _tile(BuildContext c, IconData e, String t, String sub, Color col, Widget page) => Material(color: col, borderRadius: BorderRadius.circular(26), child: InkWell(
-        borderRadius: BorderRadius.circular(26), onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => page)),
-        child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Icon(e, size: 46, color: Colors.white),
+  Widget _stat(IconData e, String n, String l, Color col, {bool dark = false}) => Expanded(child: DepthCard(
+        color: col, radius: BorderRadius.circular(22), padding: const EdgeInsets.symmetric(vertical: 14),
+        child: Column(children: [icon3d(e, 30, dark ? ink : Colors.white), Text(n, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: dark ? ink : Colors.white)), Text(l, style: TextStyle(fontSize: 13, color: dark ? ink : Colors.white70))])));
+  Widget _tile(BuildContext c, IconData e, String t, String sub, Color col, Widget page) => DepthCard(
+        color: col, onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => page)),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
+          icon3d(e, 46, Colors.white),
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)), Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 13))]),
-        ]))));
+        ]));
 }
