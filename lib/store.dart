@@ -129,7 +129,10 @@ class Store extends ChangeNotifier {
       me = Account(u.email ?? '', '', p['role'] as String, (p['full_name'] as String?) ?? '');
       final rows = await Supabase.instance.client.from('students').select('id, full_name, board_token') as List;
       final list = [for (final r in rows) Student(r['id'] as String, (r['full_name'] as String?) ?? '', '', (r['board_token'] as String?) ?? '')];
-      if (list.isNotEmpty) { students..clear()..addAll(list); kid = list.first; }
+      if (list.isNotEmpty) {
+        students..clear()..addAll(list); kid = list.first;
+        route.clear(); // demo visits reference demo student ids; real accounts start with an empty route
+      }
       notifyListeners();
       return null;
     } catch (_) { return 'حصلت مشكلة في تحميل حسابك، جرب تاني'; }
