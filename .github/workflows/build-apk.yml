@@ -1,8 +1,10 @@
-name: Build APK
+name: Build APK and web preview
 on:
   workflow_dispatch:
   push:
     branches: [main]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -16,8 +18,18 @@ jobs:
         with:
           channel: stable
       - run: flutter pub get
+      - run: flutter test
       - run: flutter build apk --release
-      - uses: actions/upload-artifact@v4
+      - run: flutter build web --release --base-href /alamal-app/
+      - name: Publish APK as a public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp build/app/outputs/flutter-apk/app-release.apk alamal.apk
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest alamal.apk --title "Al-Amal latest APK" --notes "Demo build, commit ${GITHUB_SHA::7}" --target "$GITHUB_SHA"
+      - name: Publish web preview to gh-pages
+        uses: peaceiris/actions-gh-pages@v4
         with:
-          name: alamal-apk
-          path: build/app/outputs/flutter-apk/app-release.apk
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_dir: build/web
