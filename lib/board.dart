@@ -145,7 +145,7 @@ List<List<Offset>> templateShape(String key) => switch (key) {
 List<Map<String, dynamic>> templateMsgs(String key, int startId) {
   var id = startId;
   if (arabicLetters.contains(key) || arabicNumbers.contains(key)) {
-    return [encodeText(id, key, const Offset(0.5, 0.375), guideGrey, 220, 'Baloo2', true)];
+    return [encodeText(id, key, const Offset(0.5, 0.375), guideGrey, 150, 'Baloo2', true)];
   }
   return [for (final pts in templateShape(key)) encodeSeg(id++, guideGrey, 3, false, pts, guide: true)];
 }
@@ -227,7 +227,18 @@ class BoardPainter extends CustomPainter {
               ..strokeWidth = 1.6
               ..color = const Color(guideGrey))
           : TextStyle(fontFamily: t.font, fontSize: t.size * widthPx / 400, height: 1.1, color: Color(t.color), fontWeight: FontWeight.w800);
-      final tp = TextPainter(text: TextSpan(text: t.text, style: style), textDirection: TextDirection.rtl)..layout();
+      var tp = TextPainter(text: TextSpan(text: t.text, style: style), textDirection: TextDirection.rtl)..layout();
+      var k = 1.0; // auto-fit: never wider than 92% of the canvas, on any device
+      if (tp.width > widthPx * 0.92) {
+        k = widthPx * 0.92 / tp.width;
+        final s2 = t.guide
+            ? TextStyle(fontFamily: t.font, fontSize: t.size * widthPx / 400 * k, height: 1.1, foreground: Paint()
+                ..style = PaintingStyle.stroke
+                ..strokeWidth = 1.6
+                ..color = const Color(guideGrey))
+            : TextStyle(fontFamily: t.font, fontSize: t.size * widthPx / 400 * k, height: 1.1, color: Color(t.color), fontWeight: FontWeight.w800);
+        tp = TextPainter(text: TextSpan(text: t.text, style: s2), textDirection: TextDirection.rtl)..layout();
+      }
       tp.paint(canvas, Offset(t.pos.dx * widthPx - tp.width / 2, t.pos.dy * widthPx - tp.height / 2));
     }
   }
