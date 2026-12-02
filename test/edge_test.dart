@@ -13,7 +13,7 @@ void main() {
     expect(st.balance(s).remaining, rem - 1050);
     expect(st.addPayment(s, '10.5', 'cash', 't1'), isNull); // double tap, same token
     expect(st.balance(s).remaining, rem - 1050);
-    expect(st.addPayment(s, '${(rem - 1050) ~/ 100 + 1}', 'cash', 't2'), isNotNull); // overpay
+    expect(st.addPayment(s, '99999', 'cash', 't2'), isNotNull); // far above 3 months ahead
     expect(st.addPayment(s, '0.1', 'cash', 't3'), isNull);
     expect(st.balance(s).paid, paid0 + 1060);
   });

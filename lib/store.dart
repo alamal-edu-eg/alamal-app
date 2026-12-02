@@ -8,7 +8,15 @@ class Student { final String id, name, className; const Student(this.id, this.na
 class Payment { final String student; final int piastres; final String method; Payment(this.student, this.piastres, this.method); }
 class Account { final String email, pass, role, name; final List<String> kids; const Account(this.email, this.pass, this.role, this.name, [this.kids = const []]); }
 class Visit { final String student; String trip; String? zone; Visit(this.student, this.trip); }
-class Balance { final int total, paid; final bool late; Balance(this.total, this.paid, this.late); int get remaining => total - paid; }
+class Plan { final int monthly, dueDay, startY, startM; const Plan(this.monthly, this.dueDay, this.startY, this.startM); }
+/// Monthly subscription state. total = everything due so far, remaining < 0 means paid ahead.
+class Balance {
+  final int total, paid, monthly, lateMonths; final String state; final DateTime nextDue;
+  Balance(this.total, this.paid, this.monthly, this.lateMonths, this.state, this.nextDue);
+  int get remaining => total - paid;
+  bool get late => state == 'late';
+}
+const monthNames = ['يناير', 'فبراير', 'مارس', 'أبريل', 'مايو', 'يونيو', 'يوليو', 'أغسطس', 'سبتمبر', 'أكتوبر', 'نوفمبر', 'ديسمبر'];
 
 String egp(int piastres) {
   final p = piastres < 0 ? 0 : piastres;
@@ -57,9 +65,11 @@ class Store extends ChangeNotifier {
   ];
   final students = <Student>[Student('s1', 'محمد أحمد', 'تأسيس ١'), Student('s2', 'أحمد سامي', 'تأسيس ١'), Student('s3', 'منى خالد', 'تأسيس ٢')];
   Student kid = const Student('s1', 'محمد أحمد', 'تأسيس ١');
-  final Map<String, int> plan = {'s1': 600000, 's2': 600000, 's3': 750000};
-  final List<Payment> payments = [Payment('s1', 200000, 'cash'), Payment('s3', 750000, 'wallet')];
-  final List<String> audit = ['تسجيل 2,000 جنيه كاش: محمد أحمد', 'تسجيل 7,500 جنيه محفظة: منى خالد'];
+  static final _t = DateTime.now();
+  static Plan _p(int m, int back) { final d = DateTime(_t.year, _t.month - back); return Plan(m, 5, d.year, d.month); }
+  final Map<String, Plan> plans = {'s1': _p(40000, 3), 's2': _p(40000, 3), 's3': _p(50000, 0)};
+  final List<Payment> payments = [Payment('s1', 80000, 'cash'), Payment('s2', 120000, 'wallet')];
+  final List<String> audit = ['تسجيل 800 جنيه كاش: محمد أحمد', 'تسجيل 1,200 جنيه محفظة: أحمد سامي'];
 
   /// Every 12 hours (same for all devices: epoch/12h) the kid gets a fresh set: generated number questions
   /// plus a rotated pick from the teacher's bank. No server, no API, works offline.
@@ -111,9 +121,30 @@ class Store extends ChangeNotifier {
     return null;
   }
   void removeQuestion(Question q) { questions.remove(q); audit.add('حذف سؤال: ${q.prompt}'); notifyListeners(); }
-  Balance balance(Student s) {
-    final paid = payments.where((p) => p.student == s.id).fold<int>(0, (a, p) => a + p.piastres);
-    return Balance(plan[s.id] ?? 0, paid, s.id == 's2' && paid < (plan[s.id] ?? 0));
+  Balance balance(Student s, {DateTime? now}) {
+    final n = now ?? DateTime.now(); final p = plans[s.id];
+    final paid = payments.where((x) => x.student == s.id).fold<int>(0, (a, x) => a + x.piastres);
+    if (p == null || p.monthly <= 0) return Balance(0, paid, 0, 0, 'ok', n);
+    var months = (n.year * 12 + n.month) - (p.startY * 12 + p.startM) + (n.day >= p.dueDay ? 1 : 0);
+    if (months < 0) months = 0;
+    final total = months * p.monthly, rem = total - paid;
+    final covered = paid ~/ p.monthly < 0 ? 0 : paid ~/ p.monthly;
+    final due = DateTime(p.startY, p.startM + covered, p.dueDay);
+    final lateM = rem > 0 ? (rem + p.monthly - 1) ~/ p.monthly : 0;
+    final st = rem > 0 ? 'late' : (due.difference(n).inDays <= 5 ? 'soon' : 'ok');
+    return Balance(total, paid, p.monthly, lateM, st, due);
+  }
+  String? setPlan(Student s, String rawEgp, int dueDay) {
+    final m = RegExp(r'^(\d{1,6})$').firstMatch(rawEgp.trim());
+    if (m == null) return 'اكتب المبلغ الشهري بالجنيه (أرقام فقط)';
+    final v = int.parse(m.group(1)!);
+    if (v <= 0 || v > 100000) return 'المبلغ غير منطقي';
+    if (dueDay < 1 || dueDay > 28) return 'يوم الاستحقاق من ١ إلى ٢٨';
+    final old = plans[s.id]; final t = DateTime.now();
+    plans[s.id] = Plan(v * 100, dueDay, old?.startY ?? t.year, old?.startM ?? t.month);
+    audit.add('اشتراك ${s.name}: ${egp(v * 100)} شهرياً، يوم $dueDay');
+    notifyListeners();
+    return null;
   }
   /// Returns an error message in Arabic, or null on success. Amount parsed exactly into piastres.
   final Set<String> _paid = {};
@@ -125,7 +156,9 @@ class Store extends ChangeNotifier {
     if (m == null) return 'مبلغ غير صحيح';
     final p = int.parse(m.group(1)!) * 100 + int.parse((m.group(2) ?? '').padRight(2, '0'));
     if (p <= 0) return 'المبلغ لازم يكون أكبر من صفر';
-    if (p > balance(s).remaining) return 'المبلغ أكبر من المتبقي (${egp(balance(s).remaining)})';
+    final bl = balance(s); final cap = (bl.remaining > 0 ? bl.remaining : 0) + 3 * bl.monthly; // up to 3 months ahead
+    if (bl.monthly == 0) return 'حدد الاشتراك الشهري الأول';
+    if (p > cap) return 'المبلغ أكبر من المسموح (${egp(cap)})';
     if (token.isNotEmpty) _paid.add(token);
     payments.add(Payment(s.id, p, method));
     audit.add('تسجيل ${egp(p)} ${{'cash': 'كاش', 'wallet': 'محفظة', 'instapay': 'إنستاباي'}[method]}: ${s.name}');

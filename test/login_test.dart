@@ -22,7 +22,7 @@ void main() {
     expect(find.text('المصاريف'), findsOneWidget);
     store.logout(); store.login('parent@demo', '1234');
     await t.pumpWidget(const MaterialApp(home: RoleHome())); await t.pumpAndSettle();
-    expect(find.text('المصاريف'), findsOneWidget); // the parent's own fee tile, not the manager grid
+    expect(find.textContaining('الاشتراك الشهري'), findsOneWidget);
     expect(find.text('بنك الأسئلة'), findsNothing);
   });
 }

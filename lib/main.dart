@@ -171,7 +171,7 @@ class ParentHome extends StatelessWidget {
           _tile('🚗', 'ميس أمل', store.tripText(store.visitOf(s)), store.tripColor(store.visitOf(s))),
           _tile('📚', 'حصة النهارده', 'حرف الباء + العدد ٣ • ٤:٠٠ م', sky),
           _tile('⭐', 'النجوم', '${store.stars} نجمة', sun, dark: true),
-          _tile(b.remaining > 0 ? '💳' : '🎉', 'المصاريف', b.remaining > 0 ? 'المتبقي ${egp(b.remaining)}' : 'مسدّدة بالكامل', b.remaining > 0 ? coral : teal),
+          _tile(b.state == 'late' ? '💳' : '🎉', 'الاشتراك الشهري ${egp(b.monthly)}', b.state == 'late' ? 'متأخر ${b.lateMonths == 1 ? 'شهر' : '${b.lateMonths} شهور'} • المتبقي ${egp(b.remaining)}' : 'مسدّد • القادم ${b.nextDue.day} ${monthNames[b.nextDue.month - 1]}', b.state == 'late' ? coral : teal),
         ]);
       }),
     );
@@ -207,14 +207,15 @@ class FeesPage extends StatelessWidget {
       );
   Widget _row(BuildContext c, Student s) {
     final b = store.balance(s);
-    final st = b.remaining <= 0 ? ('مسدّد', teal) : (b.late ? ('متأخر', coral) : ('جزء مدفوع', sun));
+    final st = switch (b.state) { 'late' => ('متأخر ${b.lateMonths == 1 ? 'شهر' : '${b.lateMonths} شهور'}', coral), 'soon' => ('قرب الموعد', sun), _ => ('مسدّد', teal) };
     return Card(
       color: Colors.white, margin: const EdgeInsets.symmetric(vertical: 6),
       child: ListTile(
         contentPadding: const EdgeInsets.all(14),
         title: Text(s.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w800)),
-        subtitle: Text('مدفوع ${egp(b.paid)} • متبقي ${egp(b.remaining < 0 ? 0 : b.remaining)}'),
-        trailing: Chip(label: Text(st.$1, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700)), backgroundColor: st.$2, side: BorderSide.none),
+        subtitle: Text('اشتراك ${egp(b.monthly)} شهرياً\nالموعد القادم ${b.nextDue.day} ${monthNames[b.nextDue.month - 1]}\n${b.remaining > 0 ? 'متبقي ${egp(b.remaining)}' : (b.remaining < 0 ? 'مدفوع مقدماً ${egp(-b.remaining)}' : 'مفيش متبقي')}'),
+        isThreeLine: true,
+        trailing: Chip(label: Text(st.$1, style: TextStyle(color: b.state == 'soon' ? ink : Colors.white, fontWeight: FontWeight.w700)), backgroundColor: st.$2, side: BorderSide.none),
         onTap: () => showModalBottomSheet(context: c, isScrollControlled: true, backgroundColor: cream, builder: (_) => PaySheet(s)),
       ),
     );
@@ -233,7 +234,7 @@ class _PaySheetState extends State<PaySheet> {
   Widget build(BuildContext c) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(c).viewInsets.bottom + 20),
         child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('تسجيل دفعة: ${widget.s.name}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          Text('تجديد الاشتراك: ${widget.s.name}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
           const SizedBox(height: 12),
           TextField(
             controller: ctl, keyboardType: const TextInputType.numberWithOptions(decimal: true),
@@ -241,6 +242,12 @@ class _PaySheetState extends State<PaySheet> {
             decoration: InputDecoration(labelText: 'المبلغ بالجنيه', errorText: err, filled: true, fillColor: Colors.white, border: OutlineInputBorder(borderRadius: BorderRadius.circular(18))),
             style: const TextStyle(fontSize: 26),
           ),
+          const SizedBox(height: 8),
+          Wrap(spacing: 8, children: [
+            if (store.balance(widget.s).monthly > 0) ActionChip(label: Text('شهر واحد ${egp(store.balance(widget.s).monthly)}'), onPressed: () => setState(() => ctl.text = '${store.balance(widget.s).monthly / 100}'.replaceAll(RegExp(r'\.0$'), ''))),
+            if (store.balance(widget.s).remaining > 0) ActionChip(label: Text('المتأخر ${egp(store.balance(widget.s).remaining)}'), onPressed: () => setState(() => ctl.text = '${store.balance(widget.s).remaining / 100}'.replaceAll(RegExp(r'\.0$'), ''))),
+            ActionChip(avatar: const Icon(Icons.edit, size: 18), label: const Text('تعديل الاشتراك'), onPressed: () { Navigator.pop(c); showModalBottomSheet(context: c, isScrollControlled: true, backgroundColor: cream, builder: (_) => PlanSheet(widget.s)); }),
+          ]),
           const SizedBox(height: 10),
           Wrap(spacing: 8, children: [
             for (final m in {'cash': 'كاش', 'wallet': 'محفظة', 'instapay': 'إنستاباي'}.entries)
@@ -401,6 +408,36 @@ class _AddStudentSheetState extends State<AddStudentSheet> {
             if (r != null) { setState(() => err = r); return; }
             saved = true; Navigator.pop(c);
           }, child: const Text('حفظ', style: TextStyle(fontSize: 20)))),
+        ]),
+      );
+}
+
+class PlanSheet extends StatefulWidget {
+  final Student s; const PlanSheet(this.s, {super.key});
+  @override
+  State<PlanSheet> createState() => _PlanSheetState();
+}
+
+class _PlanSheetState extends State<PlanSheet> {
+  late final amt = TextEditingController(text: store.balance(widget.s).monthly == 0 ? '' : '${store.balance(widget.s).monthly ~/ 100}');
+  int day = 5; String? err; bool saved = false;
+  @override
+  Widget build(BuildContext c) => Padding(
+        padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(c).viewInsets.bottom + 20),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text('اشتراك ${widget.s.name}', style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w900)),
+          const SizedBox(height: 12),
+          TextField(controller: amt, keyboardType: TextInputType.number, inputFormatters: [FilteringTextInputFormatter.digitsOnly], maxLength: 6, decoration: InputDecoration(labelText: 'المبلغ الشهري بالجنيه', errorText: err, filled: true, fillColor: Colors.white, border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)))),
+          const Text('يوم الاستحقاق من الشهر'),
+          Slider(min: 1, max: 28, divisions: 27, value: day.toDouble(), label: '$day', onChanged: (v) => setState(() => day = v.round())),
+          Text('يوم $day', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 10),
+          SizedBox(width: double.infinity, height: 54, child: FilledButton(onPressed: () {
+            if (saved) return;
+            final r = store.setPlan(widget.s, amt.text, day);
+            if (r != null) { setState(() => err = r); return; }
+            saved = true; Navigator.pop(c);
+          }, child: const Text('حفظ الاشتراك', style: TextStyle(fontSize: 20)))),
         ]),
       );
 }
