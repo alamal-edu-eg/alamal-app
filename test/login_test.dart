@@ -15,10 +15,13 @@ void main() {
   testWidgets('teacher login lands on her home, parent does not see manager screens', (t) async {
     store.logout(); store.loginFails = 0; store.lockUntil = null;
     await t.pumpWidget(const AlAmalApp()); await t.pump();
+    await t.tap(find.text('أستاذة أمل').first); await t.pumpAndSettle(); // email tab
     await t.enterText(find.byType(TextField).first, ' AMAL@demo ');
     await t.enterText(find.byType(TextField).last, '1234');
+    await t.ensureVisible(find.text('دخول')); await t.pumpAndSettle();
     await t.tap(find.text('دخول')); await t.pumpAndSettle();
-    expect(find.textContaining('يا ميس أمل'), findsOneWidget);
+    expect(find.textContaining('يا أستاذة أمل'), findsOneWidget);
+    expect(find.textContaining('أستاذة أمل'), findsWidgets); // rename applied
     expect(find.text('المصاريف'), findsOneWidget);
     store.logout(); store.login('parent@demo', '1234');
     await t.pumpWidget(const MaterialApp(home: RoleHome())); await t.pumpAndSettle();

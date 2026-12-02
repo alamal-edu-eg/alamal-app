@@ -1,7 +1,39 @@
+import 'dart:convert';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-class Subject { final String id, name, emoji; final Color color; const Subject(this.id, this.name, this.emoji, this.color); }
+/// True after Supabase.initialize succeeded in main(). Stays false in tests.
+bool sbReady = false;
+
+const sbUrl = 'https://vrqkffglczjegbyplskm.supabase.co';
+const sbKey = 'sb_publishable_M2EZG_70weqmYLA_Vmjzsw_jTWG-7G4'; // publishable: safe to ship, every table is behind RLS
+
+/// A student/parent code is 12 letters+digits; dashes, spaces and small letters are fine when typed.
+String normalizeCode(String raw) => raw.toUpperCase().replaceAll(RegExp(r'[^A-Z0-9]'), '');
+
+class ClaimResult {
+  final String status; final String? email; final String? error;
+  const ClaimResult(this.status, [this.email]) : error = null;
+  const ClaimResult.err(this.error) : status = 'err', email = null;
+}
+
+/// Parses the claim_student_code response. Pure and testable, no network.
+ClaimResult parseClaim(String body) {
+  if (body.startsWith('ERR:')) {
+    return switch (body) {
+      'ERR:locked' => const ClaimResult.err('محاولات غلط كتير، استنى ربع ساعة وجرب تاني'),
+      'ERR:not_allowed' => const ClaimResult.err('الكود ده مش لحسابك'),
+      _ => const ClaimResult.err('الكود مش صح أو اتلغى أو انتهى'),
+    };
+  }
+  try {
+    final j = jsonDecode(body);
+    return ClaimResult(j['status'] as String, j['email'] as String?);
+  } catch (_) { return const ClaimResult.err('حصلت مشكلة، جرب تاني'); }
+}
+
+class Subject { final String id, name; final IconData icon; final Color color; const Subject(this.id, this.name, this.icon, this.color); }
 class Question { final String id, subject, prompt, visual; final List<String> options; final int correct;
   const Question(this.id, this.subject, this.prompt, this.visual, this.options, this.correct); }
 class Student { final String id, name, className; const Student(this.id, this.name, this.className); }
@@ -29,11 +61,12 @@ String egp(int piastres) {
 class Store extends ChangeNotifier {
   // Demo accounts for the preview only. The real app signs in with Supabase Auth.
   final accounts = const [
-    Account('amal@demo', '1234', 'teacher', 'ميس أمل'),
+    Account('amal@demo', '1234', 'teacher', 'أستاذة أمل'),
     Account('parent@demo', '1234', 'parent', 'ولي الأمر', ['s1', 's2']),
     Account('mohamed@demo', '1234', 'student', 'محمد', ['s1']),
   ];
   Account? me;
+  bool demoLogin = false; // demo preview accounts are local only and never touch the server
   int loginFails = 0; DateTime? lockUntil;
   String? login(String email, String pass) {
     if (lockUntil != null && DateTime.now().isBefore(lockUntil!)) return 'حاول بعد شوية';
@@ -45,15 +78,70 @@ class Store extends ChangeNotifier {
     if (++loginFails >= 5) { lockUntil = DateTime.now().add(const Duration(seconds: 30)); loginFails = 0; }
     return 'الإيميل أو كلمة السر مش صح';
   }
-  void logout() { me = null; notifyListeners(); }
+  void logout() {
+    if (!demoLogin && sbReady) { try { Supabase.instance.client.auth.signOut(); } catch (_) {} }
+    me = null; demoLogin = false; notifyListeners();
+  }
+
+  /// Miss Amal signs in with her email. Demo accounts (@demo) stay local for the preview.
+  Future<String?> loginEmail(String email, String pass) async {
+    if (email.trim().toLowerCase().endsWith('@demo')) {
+      final r = login(email, pass);
+      if (r == null) demoLogin = true;
+      return r;
+    }
+    if (!sbReady) return 'السيرفر مش جاهز، جرب تاني';
+    if (email.trim().isEmpty || pass.isEmpty) return 'اكتب الإيميل وكلمة السر';
+    try {
+      await Supabase.instance.client.auth.signInWithPassword(email: email.trim().toLowerCase(), password: pass);
+      return _loadMe();
+    } on AuthException catch (e) {
+      return e.message.contains('Invalid login') ? 'الإيميل أو كلمة السر مش صح' : 'مش قادر أوصل للسيرفر، جرب تاني';
+    } catch (_) { return 'مش قادر أوصل للسيرفر، جرب تاني'; }
+  }
+
+  /// Parents and kids sign in with the code Miss Amal gave them. The code IS the password:
+  /// the database turns it into a shadow account and hands back its derived email.
+  Future<String?> loginWithCode(String raw) async {
+    final norm = normalizeCode(raw);
+    if (norm.length != 12) return 'الكود ١٢ حرف ورقم زي XXXX-XXXX-XXXX';
+    if (!sbReady) return 'السيرفر مش جاهز، جرب تاني';
+    final String body;
+    try {
+      body = await Supabase.instance.client.rpc('claim_student_code', params: {'p_code': raw}) as String;
+    } catch (_) { return 'النت مش شغال أو السيرفر مش متاح، جرب تاني'; }
+    final r = parseClaim(body);
+    if (r.error != null) return r.error;
+    if (r.status == 'login') {
+      try {
+        await Supabase.instance.client.auth.signInWithPassword(email: r.email!, password: norm);
+      } catch (_) { return 'حصلت مشكلة في الدخول، جرب تاني'; }
+    }
+    return _loadMe();
+  }
+
+  /// After a real sign-in: who is this, and which kids can they see (RLS decides).
+  Future<String?> _loadMe() async {
+    final u = Supabase.instance.client.auth.currentUser;
+    if (u == null) return 'حصلت مشكلة في الدخول، جرب تاني';
+    try {
+      final p = await Supabase.instance.client.from('profiles').select('role, full_name').eq('id', u.id).single();
+      me = Account(u.email ?? '', '', p['role'] as String, (p['full_name'] as String?) ?? '');
+      final rows = await Supabase.instance.client.from('students').select('id, full_name') as List;
+      final list = [for (final r in rows) Student(r['id'] as String, (r['full_name'] as String?) ?? '', '')];
+      if (list.isNotEmpty) { students..clear()..addAll(list); kid = list.first; }
+      notifyListeners();
+      return null;
+    } catch (_) { return 'حصلت مشكلة في تحميل حسابك، جرب تاني'; }
+  }
 
   int stars = 12;
   String bus = 'on_way';
   final subjects = const [
-    Subject('ar', 'حروفي', '🔤', Color(0xFFFF6F59)),
-    Subject('num', 'أرقامي', '🔢', Color(0xFF1FB5A8)),
-    Subject('col', 'ألواني', '🎨', Color(0xFF5B8DEF)),
-    Subject('ani', 'حيواناتي', '🦁', Color(0xFF9B6BFF)),
+    Subject('ar', 'حروفي', Icons.abc_rounded, Color(0xFFFF6F59)),
+    Subject('num', 'أرقامي', Icons.numbers_rounded, Color(0xFF1FB5A8)),
+    Subject('col', 'ألواني', Icons.palette_rounded, Color(0xFF5B8DEF)),
+    Subject('ani', 'حيواناتي', Icons.pets_rounded, Color(0xFF9B6BFF)),
   ];
   final List<Question> questions = [
     const Question('1', 'ar', 'أي حرف يبدأ به "بطة"؟', '🦆', ['ب', 'ت', 'م'], 0),
@@ -173,7 +261,7 @@ class Store extends ChangeNotifier {
   };
   final zones = const ['سيجر', 'الشون', 'الجمهورية', 'المحطة', 'الأوقاف'];
   static const mapCenter = (30.9704, 31.1669); // El-Mahalla El-Kubra, approx. center, for the OSM map
-  String teacherName = 'ميس أمل';
+  String teacherName = 'أستاذة أمل';
   // Today's route, in the order Miss Amal sets (she can reorder during the day).
   final List<Visit> route = [Visit('s1', 'on_way'), Visit('s2', 'scheduled'), Visit('s3', 'scheduled')];
   Visit visitOf(Student s) => route.firstWhere((v) => v.student == s.id);

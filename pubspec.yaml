@@ -36,6 +36,7 @@ dependencies:
   # Use with the CupertinoIcons class for iOS style icons.
   cupertino_icons: ^1.0.8
   flutter_tts: ^4.2.5
+  supabase_flutter: ^2.10.0
   audioplayers: ^6.8.1
 
 dev_dependencies:
@@ -74,6 +75,18 @@ flutter:
   # https://flutter.dev/to/asset-from-package
 
   fonts:
+    - family: Baloo2 # Baloo Bhaijaan 2, SIL OFL 1.1 (see assets/fonts/Baloo2-OFL.txt)
+      fonts:
+        - asset: assets/fonts/Baloo2-400.ttf
+          weight: 400
+        - asset: assets/fonts/Baloo2-500.ttf
+          weight: 500
+        - asset: assets/fonts/Baloo2-600.ttf
+          weight: 600
+        - asset: assets/fonts/Baloo2-700.ttf
+          weight: 700
+        - asset: assets/fonts/Baloo2-800.ttf
+          weight: 800
     - family: Cairo
       fonts:
         - asset: assets/fonts/Cairo.ttf

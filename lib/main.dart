@@ -1,10 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_tts/flutter_tts.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
 import 'home.dart';
 import 'store.dart';
 
-void main() => runApp(const AlAmalApp());
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  try { await Supabase.initialize(url: sbUrl, anonKey: sbKey); sbReady = true; } catch (_) {}
+  runApp(const AlAmalApp());
+}
 
 const coral = Color(0xFFFF6F59), sun = Color(0xFFFFC233), teal = Color(0xFF1FB5A8),
     sky = Color(0xFF5B8DEF), ink = Color(0xFF2B2A4C), cream = Color(0xFFFFF8EC);
@@ -18,7 +23,7 @@ class AlAmalApp extends StatelessWidget {
         locale: const Locale('ar'),
         builder: (c, w) => Directionality(textDirection: TextDirection.rtl, child: w!),
         theme: ThemeData(
-          useMaterial3: true, fontFamily: 'Cairo', fontFamilyFallback: const ['AlamalEmoji'],
+          useMaterial3: true, fontFamily: 'Baloo2', fontFamilyFallback: const ['Cairo', 'AlamalEmoji'],
           scaffoldBackgroundColor: cream,
           colorScheme: ColorScheme.fromSeed(seedColor: coral, primary: coral, secondary: teal),
           appBarTheme: const AppBarTheme(backgroundColor: cream, foregroundColor: ink, elevation: 0, centerTitle: true),
@@ -36,8 +41,32 @@ class Blob extends StatelessWidget {
   Widget build(BuildContext c) => Container(width: size, height: size, decoration: BoxDecoration(color: color, shape: BoxShape.circle));
 }
 
+/// Light kid-friendly vector background: soft pastel blobs and sparkles drawn once (never repaints), zero image weight.
+class PatternBg extends StatelessWidget {
+  final Widget child; const PatternBg({super.key, required this.child});
+  @override
+  Widget build(BuildContext c) => Stack(children: [Positioned.fill(child: CustomPaint(painter: _PatternPainter())), child]);
+}
+
+class _PatternPainter extends CustomPainter {
+  @override
+  void paint(Canvas cv, Size s) {
+    void blob(double x, double y, double r, Color col, double o) => cv.drawCircle(Offset(x * s.width, y * s.height), r, Paint()..color = col.withOpacity(o));
+    blob(0.06, 0.06, 90, coral, .07); blob(0.94, 0.14, 60, sun, .10);
+    blob(0.10, 0.85, 70, sky, .07); blob(0.92, 0.92, 100, teal, .07);
+    blob(0.80, 0.55, 36, const Color(0xFF9B6BFF), .06);
+    final p = Paint()..color = ink.withOpacity(.05)..strokeWidth = 3..strokeCap = StrokeCap.round;
+    for (var i = 0; i < 14; i++) { // tiny sparkles on a fixed deterministic grid
+      final x = ((i * 197) % 100) / 100 * s.width, y = ((i * 331) % 100) / 100 * s.height;
+      cv.drawLine(Offset(x - 5, y), Offset(x + 5, y), p); cv.drawLine(Offset(x, y - 5), Offset(x, y + 5), p);
+    }
+  }
+  @override
+  bool shouldRepaint(_) => false;
+}
+
 class BigCard extends StatelessWidget {
-  final String emoji, title, sub; final Color color; final VoidCallback onTap;
+  final IconData emoji; final String title, sub; final Color color; final VoidCallback onTap;
   const BigCard(this.emoji, this.title, this.sub, this.color, this.onTap, {super.key});
   @override
   Widget build(BuildContext c) => Padding(
@@ -50,7 +79,7 @@ class BigCard extends StatelessWidget {
               padding: const EdgeInsets.all(18),
               child: Row(children: [
                 Container(width: 64, height: 64, decoration: const BoxDecoration(color: Colors.white24, shape: BoxShape.circle),
-                    alignment: Alignment.center, child: Text(emoji, style: const TextStyle(fontSize: 34))),
+                    alignment: Alignment.center, child: Icon(emoji, size: 34, color: Colors.white)),
                 const SizedBox(width: 16),
                 Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                   Text(title, style: const TextStyle(color: Colors.white, fontSize: 24, fontWeight: FontWeight.w800)),
@@ -70,21 +99,21 @@ class StudentHome extends StatelessWidget {
   @override
   Widget build(BuildContext c) => Scaffold(
         appBar: AppBar(title: Text('أهلاً يا ${store.kid.name.split(' ').first} 👋'), actions: [logoutButton(c)]),
-        body: ListenableBuilder(
+        body: PatternBg(child: ListenableBuilder(
           listenable: store,
-          builder: (c, _) => ListView(padding: const EdgeInsets.all(16), children: [
+          builder: (c, _) => Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: ListView(padding: const EdgeInsets.all(16), children: [
             Container(
               padding: const EdgeInsets.all(16),
               decoration: BoxDecoration(color: sun, borderRadius: BorderRadius.circular(28)),
               child: Row(children: [
-                const Text('⭐', style: TextStyle(fontSize: 40)),
+                const Icon(Icons.star_rounded, size: 44, color: Colors.white),
                 const SizedBox(width: 12),
                 Text('${store.stars} نجمة', style: const TextStyle(fontSize: 28, fontWeight: FontWeight.w900)),
               ]),
             ),
             const SizedBox(height: 10),
             GridView.count(
-              crossAxisCount: 2, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 12, crossAxisSpacing: 12,
+              crossAxisCount: (MediaQuery.of(c).size.width / 300).floor().clamp(2, 4), shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 12, crossAxisSpacing: 12,
               children: [
                 for (final s in store.subjects)
                   InkWell(
@@ -92,15 +121,15 @@ class StudentHome extends StatelessWidget {
                     child: Container(
                       decoration: BoxDecoration(color: s.color, borderRadius: BorderRadius.circular(28)),
                       child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                        Text(s.emoji, style: const TextStyle(fontSize: 54)),
+                        Icon(s.icon, size: 58, color: Colors.white),
                         Text(s.name, style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
                       ]),
                     ),
                   ),
               ],
             ),
-          ]),
-        ),
+          ]))),
+        )),
       );
 }
 
@@ -120,7 +149,7 @@ class _QuizPageState extends State<QuizPage> {
     if (i >= qs.length) {
       final stars = qs.isEmpty ? 0 : (right * 3 / qs.length).round();
       return Scaffold(appBar: AppBar(title: Text(widget.subject.name)), body: Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Text('⭐' * stars + '☆' * (3 - stars), style: const TextStyle(fontSize: 50)),
+        Row(mainAxisSize: MainAxisSize.min, children: [for (var k = 0; k < 3; k++) Icon(k < stars ? Icons.star_rounded : Icons.star_border_rounded, size: 56, color: sun)]),
         const SizedBox(height: 8), Text('أجبت صح على $right من ${qs.length}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w800)),
         const SizedBox(height: 20),
         FilledButton(onPressed: () { store.addStars(stars); Navigator.pop(c); }, child: const Padding(padding: EdgeInsets.all(10), child: Text('خلصت', style: TextStyle(fontSize: 22)))),
@@ -162,27 +191,27 @@ class ParentHome extends StatelessWidget {
   Widget build(BuildContext c) {
     return Scaffold(
       appBar: AppBar(title: const Text('ولي الأمر'), actions: [logoutButton(c)]),
-      body: ListenableBuilder(listenable: store, builder: (c, _) {
+      body: PatternBg(child: ListenableBuilder(listenable: store, builder: (c, _) {
         final s = store.kid;
         final b = store.balance(s);
-        return ListView(padding: const EdgeInsets.all(16), children: [
+        return Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: ListView(padding: const EdgeInsets.all(16), children: [
           Wrap(spacing: 8, children: [for (final k in store.students) ChoiceChip(label: Text(k.name.split(' ').first), selected: k.id == s.id, onSelected: (_) => store.pickKid(k))]),
           Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('${s.name} • ${s.className}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900))),
-          _tile('🚗', 'ميس أمل', store.tripText(store.visitOf(s)), store.tripColor(store.visitOf(s))),
-          _tile('📚', 'حصة النهارده', 'حرف الباء + العدد ٣ • ٤:٠٠ م', sky),
-          _tile('⭐', 'النجوم', '${store.stars} نجمة', sun, dark: true),
-          _tile(b.state == 'late' ? '💳' : '🎉', 'الاشتراك الشهري ${egp(b.monthly)}', b.state == 'late' ? 'متأخر ${b.lateMonths == 1 ? 'شهر' : '${b.lateMonths} شهور'} • المتبقي ${egp(b.remaining)}' : 'مسدّد • القادم ${b.nextDue.day} ${monthNames[b.nextDue.month - 1]}', b.state == 'late' ? coral : teal),
-        ]);
-      }),
+          _tile(Icons.directions_car_rounded, 'أستاذة أمل', store.tripText(store.visitOf(s)), store.tripColor(store.visitOf(s))),
+          _tile(Icons.menu_book_rounded, 'حصة النهارده', 'حرف الباء + العدد ٣ • ٤:٠٠ م', sky),
+          _tile(Icons.star_rounded, 'النجوم', '${store.stars} نجمة', sun, dark: true),
+          _tile(b.state == 'late' ? Icons.payments_rounded : Icons.celebration_rounded, 'الاشتراك الشهري ${egp(b.monthly)}', b.state == 'late' ? 'متأخر ${b.lateMonths == 1 ? 'شهر' : '${b.lateMonths} شهور'} • المتبقي ${egp(b.remaining)}' : 'مسدّد • القادم ${b.nextDue.day} ${monthNames[b.nextDue.month - 1]}', b.state == 'late' ? coral : teal),
+        ])));
+      })),
     );
   }
-  Widget _tile(String e, String t, String v, Color col, {bool dark = false}) => Padding(
+  Widget _tile(IconData e, String t, String v, Color col, {bool dark = false}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
         child: Container(
           padding: const EdgeInsets.all(18),
           decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(26)),
           child: Row(children: [
-            Text(e, style: const TextStyle(fontSize: 38)), const SizedBox(width: 14),
+            Icon(e, size: 40, color: dark ? ink : Colors.white), const SizedBox(width: 14),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(t, style: TextStyle(color: dark ? ink : Colors.white70, fontSize: 15)),
               Text(v, style: TextStyle(color: dark ? ink : Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
@@ -377,7 +406,7 @@ class StudentsPage extends StatelessWidget {
         appBar: AppBar(title: const Text('الطلاب')),
         floatingActionButton: FloatingActionButton.extended(onPressed: () => showModalBottomSheet(context: c, isScrollControlled: true, backgroundColor: cream, builder: (_) => const AddStudentSheet()), icon: const Icon(Icons.add), label: const Text('طالب جديد')),
         body: ListenableBuilder(listenable: store, builder: (c, _) => ListView(padding: const EdgeInsets.all(14), children: [
-          for (final s in store.students) Card(color: Colors.white, child: ListTile(leading: const Text('🧒', style: TextStyle(fontSize: 30)), title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w800)), subtitle: Text(s.className))),
+          for (final s in store.students) Card(color: Colors.white, child: ListTile(leading: const Icon(Icons.face_rounded, size: 36, color: coral), title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w800)), subtitle: Text(s.className))),
         ])),
       );
 }

@@ -34,10 +34,10 @@ class HeroArt extends StatelessWidget {
   @override
   Widget build(BuildContext c) => SizedBox(height: 250, width: double.infinity, child: Stack(children: [
         Positioned.fill(child: CustomPaint(painter: _HeroPainter())),
-        const Positioned(top: 62, left: 0, right: 0, child: Center(child: Text('🌱', style: TextStyle(fontSize: 54)))),
-        const Positioned(bottom: 26, right: 34, child: Text('🧒', style: TextStyle(fontSize: 46))),
-        const Positioned(bottom: 26, left: 34, child: Text('👧', style: TextStyle(fontSize: 46))),
-        const Positioned(bottom: 18, left: 0, right: 0, child: Center(child: Text('🏠', style: TextStyle(fontSize: 56)))),
+        const Positioned(top: 56, left: 0, right: 0, child: Center(child: Icon(Icons.eco_rounded, size: 60, color: Color(0xFF3E8E5A)))),
+        const Positioned(bottom: 24, right: 34, child: Icon(Icons.face_rounded, size: 52, color: Colors.white)),
+        const Positioned(bottom: 24, left: 34, child: Icon(Icons.child_care_rounded, size: 52, color: Colors.white)),
+        const Positioned(bottom: 16, left: 0, right: 0, child: Center(child: Icon(Icons.home_rounded, size: 64, color: Colors.white))),
       ]));
 }
 
@@ -73,49 +73,75 @@ class LoginPage extends StatefulWidget {
   State<LoginPage> createState() => _LoginPageState();
 }
 
-class _LoginPageState extends State<LoginPage> {
-  final email = TextEditingController(), pass = TextEditingController();
-  final voice = WelcomeVoice(); String? err; bool hide = true, busy = false;
+class _LoginPageState extends State<LoginPage> with SingleTickerProviderStateMixin {
+  final email = TextEditingController(), pass = TextEditingController(), code = TextEditingController();
+  final voice = WelcomeVoice(); String? err; bool hide = true, busy = false, codeTab = true;
+  late final anim = AnimationController(vsync: this, duration: const Duration(milliseconds: 1100))..forward();
   @override
   void initState() { super.initState(); WidgetsBinding.instance.addPostFrameCallback((_) => voice.play()); }
   @override
-  void dispose() { voice.dispose(); email.dispose(); pass.dispose(); super.dispose(); }
-  void go() {
+  void dispose() { voice.dispose(); email.dispose(); pass.dispose(); code.dispose(); anim.dispose(); super.dispose(); }
+  Future<void> go() async {
     if (busy) return;
-    final r = store.login(email.text, pass.text);
-    if (r != null) { setState(() => err = r); return; }
-    busy = true; voice.toggleMute();
-    Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const RoleHome()), (_) => false);
+    setState(() { busy = true; err = null; });
+    final r = codeTab ? await store.loginWithCode(code.text) : await store.loginEmail(email.text, pass.text);
+    if (r != null) { setState(() { busy = false; err = r; }); return; }
+    voice.toggleMute();
+    if (mounted) Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const RoleHome()), (_) => false);
+  }
+  Widget _in(int i, Widget w) { // staggered entrance: crisp one-time motion, no continuous repaint cost
+    final a = CurvedAnimation(parent: anim, curve: Interval(0.12 * i, (0.5 + 0.12 * i).clamp(0.0, 1.0), curve: Curves.easeOutCubic));
+    return FadeTransition(opacity: a, child: SlideTransition(position: Tween(begin: const Offset(0, 0.12), end: Offset.zero).animate(a), child: w));
   }
   @override
   Widget build(BuildContext c) => Scaffold(
-        body: SafeArea(child: ListView(padding: EdgeInsets.zero, children: [
-          const HeroArt(),
+        body: SafeArea(child: Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 560), child: ListView(padding: EdgeInsets.zero, children: [
+          FadeTransition(opacity: CurvedAnimation(parent: anim, curve: const Interval(0, 0.4)), child: const HeroArt()),
           Padding(padding: const EdgeInsets.fromLTRB(22, 6, 22, 22), child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            const Text('أهلاً بيك في الأمل', textAlign: TextAlign.center, style: TextStyle(fontSize: 34, fontWeight: FontWeight.w900, color: coral)),
-            const SizedBox(height: 4),
-            const Text('مدرسة ميس أمل: نتعلم ونلعب ونكبر في بيتنا', textAlign: TextAlign.center, style: TextStyle(fontSize: 17, color: ink)),
+            _in(1, const Text('أهلاً بيك في الأمل', textAlign: TextAlign.center, style: TextStyle(fontSize: 34, fontWeight: FontWeight.w900, color: coral))),
+            _in(1, const SizedBox(height: 4)),
+            _in(1, const Text('مدرسة أستاذة أمل: نتعلم ونلعب ونكبر في بيتنا', textAlign: TextAlign.center, style: TextStyle(fontSize: 17, color: ink))),
             const SizedBox(height: 12),
-            ListenableBuilder(listenable: voice, builder: (c, _) => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+            _in(2, ListenableBuilder(listenable: voice, builder: (c, _) => Row(mainAxisAlignment: MainAxisAlignment.center, children: [
               FilledButton.icon(
                 style: FilledButton.styleFrom(backgroundColor: voice.blocked ? sun : teal, foregroundColor: voice.blocked ? ink : Colors.white, padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 12)),
                 onPressed: () => voice.play(user: true), icon: Icon(voice.playing ? Icons.graphic_eq : Icons.volume_up_rounded),
-                label: Text(voice.blocked ? 'اضغط عشان تسمع ترحيب ميس أمل' : (voice.playing ? 'ميس أمل بتتكلم...' : 'اسمع الترحيب من جديد'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
+                label: Text(voice.blocked ? 'اضغط عشان تسمع ترحيب أستاذة أمل' : (voice.playing ? 'أستاذة أمل بتتكلم...' : 'اسمع الترحيب من جديد'), style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w800)),
               ),
               const SizedBox(width: 8),
               IconButton.filledTonal(tooltip: voice.muted ? 'تشغيل الصوت' : 'كتم الصوت', onPressed: voice.toggleMute, icon: Icon(voice.muted ? Icons.volume_off_rounded : Icons.volume_up_outlined)),
-            ])),
+            ]))),
             const SizedBox(height: 18),
-            TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, autofillHints: const [AutofillHints.email], decoration: _fld('الإيميل', Icons.mail_outline)),
-            const SizedBox(height: 12),
-            TextField(controller: pass, obscureText: hide, textDirection: TextDirection.ltr, onSubmitted: (_) => go(), decoration: _fld('كلمة السر', Icons.lock_outline).copyWith(suffixIcon: IconButton(icon: Icon(hide ? Icons.visibility_off : Icons.visibility), onPressed: () => setState(() => hide = !hide)), errorText: err)),
-            const SizedBox(height: 16),
-            SizedBox(height: 58, child: FilledButton(style: FilledButton.styleFrom(backgroundColor: coral, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22))), onPressed: go, child: const Text('دخول', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900)))),
+            _in(3, SegmentedButton<bool>(
+              segments: const [
+                ButtonSegment(value: true, icon: Icon(Icons.key_rounded), label: Text('عندي كود', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+                ButtonSegment(value: false, icon: Icon(Icons.mail_outline), label: Text('أستاذة أمل', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
+              ],
+              selected: {codeTab}, onSelectionChanged: (s) => setState(() { codeTab = s.first; err = null; }),
+            )),
             const SizedBox(height: 14),
-            Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFFF0C2), borderRadius: BorderRadius.circular(18)),
-              child: const Text('نسخة تجريبية: جرّب amal@demo أو parent@demo أو mohamed@demo وكلمة السر 1234. الحسابات الحقيقية تنعمل من ميس أمل فقط.', style: TextStyle(fontSize: 13.5, color: ink))),
+            if (codeTab) ...[
+              _in(4, TextField(
+                controller: code, textDirection: TextDirection.ltr, textAlign: TextAlign.center, maxLength: 14,
+                style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, letterSpacing: 3),
+                textCapitalization: TextCapitalization.characters, autocorrect: false, onSubmitted: (_) => go(),
+                decoration: _fld('كود الطالب من أستاذة أمل', Icons.key_rounded).copyWith(hintText: 'XXXX-XXXX-XXXX', counterText: '', errorText: err),
+              )),
+              const SizedBox(height: 4),
+              _in(4, const Text('الكود بيتعمل لكل طالب لوحده من أستاذة أمل، وهو نفسه كلمة السر', textAlign: TextAlign.center, style: TextStyle(fontSize: 14, color: Colors.black54))),
+            ] else ...[
+              _in(4, TextField(controller: email, keyboardType: TextInputType.emailAddress, textDirection: TextDirection.ltr, autofillHints: const [AutofillHints.email], decoration: _fld('الإيميل', Icons.mail_outline))),
+              const SizedBox(height: 12),
+              _in(4, TextField(controller: pass, obscureText: hide, textDirection: TextDirection.ltr, onSubmitted: (_) => go(), decoration: _fld('كلمة السر', Icons.lock_outline).copyWith(suffixIcon: IconButton(icon: Icon(hide ? Icons.visibility_off : Icons.visibility), onPressed: () => setState(() => hide = !hide)), errorText: err))),
+              const SizedBox(height: 10),
+              _in(5, Container(padding: const EdgeInsets.all(12), decoration: BoxDecoration(color: const Color(0xFFFFF0C2), borderRadius: BorderRadius.circular(18)),
+                child: const Text('نسخة تجريبية: جرّب amal@demo أو parent@demo أو mohamed@demo وكلمة السر 1234. الحسابات الحقيقية تنعمل من أستاذة أمل فقط.', style: TextStyle(fontSize: 13.5, color: ink)))),
+            ],
+            const SizedBox(height: 16),
+            _in(5, SizedBox(height: 58, child: FilledButton(style: FilledButton.styleFrom(backgroundColor: coral, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(22))), onPressed: go,
+              child: busy ? const SizedBox(width: 26, height: 26, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 3)) : const Text('دخول', style: TextStyle(fontSize: 22, fontWeight: FontWeight.w900))))),
           ])),
-        ])),
+        ])))),
       );
 }
 
@@ -143,15 +169,15 @@ class TeacherHome extends StatelessWidget {
   static const days = ['الإثنين', 'الثلاثاء', 'الأربعاء', 'الخميس', 'الجمعة', 'السبت', 'الأحد'];
   @override
   Widget build(BuildContext c) => Scaffold(
-        body: SafeArea(child: ListenableBuilder(listenable: store, builder: (c, _) {
+        body: SafeArea(child: PatternBg(child: ListenableBuilder(listenable: store, builder: (c, _) {
           final done = store.route.where((v) => v.trip == 'finished').length;
           final next = store.route.where((v) => v.trip != 'finished').cast<Visit?>().firstWhere((_) => true, orElse: () => null);
           final late = store.students.where((s) => store.balance(s).remaining > 0).length;
           final hour = DateTime.now().hour;
-          return ListView(padding: const EdgeInsets.all(18), children: [
+          return Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 900), child: ListView(padding: const EdgeInsets.all(18), children: [
             Row(children: [
               Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(hour < 12 ? 'صباح الخير يا ميس أمل ☀️' : 'مساء الخير يا ميس أمل 🌙', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: ink)),
+                Text(hour < 12 ? 'صباح الخير يا أستاذة أمل ☀️' : 'مساء الخير يا أستاذة أمل 🌙', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: ink)),
                 Text('النهارده ${days[DateTime.now().weekday - 1]}', style: const TextStyle(fontSize: 16, color: Colors.black54)),
               ])),
               logoutButton(c),
@@ -175,27 +201,27 @@ class TeacherHome extends StatelessWidget {
             ),
             const SizedBox(height: 14),
             Row(children: [
-              _stat('👦', '${store.students.length}', 'طالب', teal), const SizedBox(width: 10),
-              _stat('💰', '$late', 'عليهم متبقي', sun, dark: true), const SizedBox(width: 10),
-              _stat('❓', '${store.questions.length}', 'سؤال', sky),
+              _stat(Icons.groups_rounded, '${store.students.length}', 'طالب', teal), const SizedBox(width: 10),
+              _stat(Icons.payments_rounded, '$late', 'عليهم متبقي', sun, dark: true), const SizedBox(width: 10),
+              _stat(Icons.quiz_rounded, '${store.questions.length}', 'سؤال', sky),
             ]),
             const SizedBox(height: 14),
-            GridView.count(crossAxisCount: 2, shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: 1.15, children: [
-              _tile(c, '🚗', 'كل الزيارات', 'ترتيب وحالة', coral, const TeacherTrip()),
-              _tile(c, '👦', 'الطلاب', 'إضافة وعرض', teal, const StudentsPage()),
-              _tile(c, '💰', 'المصاريف', 'مدفوع ومتبقي', sky, const FeesPage()),
-              _tile(c, '❓', 'بنك الأسئلة', 'أسئلة الأطفال', const Color(0xFF9B6BFF), const QuestionsPage()),
+            GridView.count(crossAxisCount: (MediaQuery.of(c).size.width / 280).floor().clamp(2, 4), shrinkWrap: true, physics: const NeverScrollableScrollPhysics(), mainAxisSpacing: 12, crossAxisSpacing: 12, childAspectRatio: 1.15, children: [
+              _tile(c, Icons.directions_car_rounded, 'كل الزيارات', 'ترتيب وحالة', coral, const TeacherTrip()),
+              _tile(c, Icons.groups_rounded, 'الطلاب', 'إضافة وعرض', teal, const StudentsPage()),
+              _tile(c, Icons.payments_rounded, 'المصاريف', 'مدفوع ومتبقي', sky, const FeesPage()),
+              _tile(c, Icons.quiz_rounded, 'بنك الأسئلة', 'أسئلة الأطفال', const Color(0xFF9B6BFF), const QuestionsPage()),
             ]),
-          ]);
-        })),
+          ])));
+        }))),
       );
-  Widget _stat(String e, String n, String l, Color col, {bool dark = false}) => Expanded(child: Container(
+  Widget _stat(IconData e, String n, String l, Color col, {bool dark = false}) => Expanded(child: Container(
         padding: const EdgeInsets.symmetric(vertical: 14), decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(22)),
-        child: Column(children: [Text(e, style: const TextStyle(fontSize: 26)), Text(n, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: dark ? ink : Colors.white)), Text(l, style: TextStyle(fontSize: 13, color: dark ? ink : Colors.white70))])));
-  Widget _tile(BuildContext c, String e, String t, String sub, Color col, Widget page) => Material(color: col, borderRadius: BorderRadius.circular(26), child: InkWell(
+        child: Column(children: [Icon(e, size: 30, color: dark ? ink : Colors.white), Text(n, style: TextStyle(fontSize: 26, fontWeight: FontWeight.w900, color: dark ? ink : Colors.white)), Text(l, style: TextStyle(fontSize: 13, color: dark ? ink : Colors.white70))])));
+  Widget _tile(BuildContext c, IconData e, String t, String sub, Color col, Widget page) => Material(color: col, borderRadius: BorderRadius.circular(26), child: InkWell(
         borderRadius: BorderRadius.circular(26), onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => page)),
         child: Padding(padding: const EdgeInsets.all(16), child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-          Text(e, style: const TextStyle(fontSize: 42)),
+          Icon(e, size: 46, color: Colors.white),
           Column(crossAxisAlignment: CrossAxisAlignment.start, children: [Text(t, style: const TextStyle(color: Colors.white, fontSize: 20, fontWeight: FontWeight.w900)), Text(sub, style: const TextStyle(color: Colors.white70, fontSize: 13))]),
         ]))));
 }
