@@ -1,4 +1,4 @@
--- RLS test: run in the SQL editor. Creates fake users inside one transaction and ALWAYS rolls back (ends with an intentional error showing results). Leaves no data.
+-- RLS test: run in the SQL editor. Fake users inside one transaction, always rolls back with an intentional error that shows the results. Leaves no data.
 create temp table res(n serial, line text);
 create function pg_temp.chk(name text, uid uuid, who text, q text) returns void language plpgsql as $f$
 declare n bigint; msg text;
@@ -23,11 +23,11 @@ declare A uuid:='00000000-0000-0000-0000-0000000000a1'; P1 uuid:='00000000-0000-
 begin
  insert into auth.users(id,email) select u,'fake'||substr(u::text,35)||'@test.invalid' from unnest(array[A,P1,P2,ST,X]) u;
  insert into schools(id,name) values(sc,'TEST');
- insert into profiles(id,school_id,role,full_name) values(A,sc,'admin','Admin Test'),(P1,sc,'parent','Parent One'),(P2,sc,'parent','Parent Two'),(ST,sc,'student','Student One');
+ insert into profiles(id,school_id,role,full_name) values(A,sc,'teacher','Miss Amal Test'),(P1,sc,'parent','Parent One'),(P2,sc,'parent','Parent Two'),(ST,sc,'student','Student One');
  insert into students(id,school_id,full_name,user_id) values(s1,sc,'Kid One',ST),(s2,sc,'Kid Two',null);
  insert into parent_students values(P1,s1),(P2,s2);
  insert into subjects(id,school_id,name) values(sub,sc,'Math');
- insert into fee_plans values(s1,100000,5),(s2,50000,5);
+ insert into fee_plans(student_id,monthly_piastres,due_day,start_month) values(s1,40000,5,(date_trunc('month',now())-interval '3 months')::date),(s2,50000,5,date_trunc('month',now())::date);
  insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(s1,20000,'cash',gen_random_uuid(),A),(s2,10000,'cash',gen_random_uuid(),A);
  insert into sessions(id,school_id,student_id,teacher_id,starts_at,trip_status) values(v1,sc,s1,A,now(),'on_way'),(v2,sc,s2,A,now(),'scheduled');
  insert into session_locations values(v1,30.97,31.16);
@@ -84,7 +84,7 @@ begin
  perform pg_temp.chk('Admin reads payments (want 2)',A,'authenticated','select * from fee_payments');
  perform pg_temp.chk('Admin pay 30000 ok (want 1)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,30000,%L,%L,%L)',s1,'cash','11111111-1111-1111-1111-111111111111',A));
  perform pg_temp.chk('Double tap same token (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,30000,%L,%L,%L)',s1,'cash','11111111-1111-1111-1111-111111111111',A));
- perform pg_temp.chk('Overpay beyond total (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,60000,%L,gen_random_uuid(),%L)',s1,'cash',A));
+ perform pg_temp.chk('Overpay beyond total (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,50000000,%L,gen_random_uuid(),%L)',s1,'cash',A));
  perform pg_temp.chk('Zero amount (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,0,%L,gen_random_uuid(),%L)',s1,'cash',A));
  perform pg_temp.chk('Negative cash (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,-100,%L,gen_random_uuid(),%L)',s1,'cash',A));
  perform pg_temp.chk('Positive reversal (want ERR)',A,'authenticated',format('insert into fee_payments(student_id,amount_piastres,method,client_token,created_by) values(%L,100,%L,gen_random_uuid(),%L)',s1,'reversal',A));
@@ -96,7 +96,11 @@ begin
  perform pg_temp.chk('Admin write audit (want ERR)',A,'authenticated',format('insert into audit_log(action,table_name) values(%L,%L)','x','y'));
  perform pg_temp.chk('Admin delete audit (want ERR)',A,'authenticated','delete from audit_log');
  perform pg_temp.chk('Admin audit rows (want >=3)',A,'authenticated','select * from audit_log');
- perform pg_temp.chk('Balance s1 remaining = 100000-45000=55000',A,'authenticated',format('select * from fee_balance where student_id=%L and remaining=55000',s1));
+ perform pg_temp.chk('Balance s1: total=months*40000, remaining=total-45000 (want 1)',A,'authenticated',format('select * from fee_balance where student_id=%L and total=months_due*monthly and remaining=total-45000',s1));
+ perform pg_temp.chk('Teacher-role Miss Amal edits plan (want 1)',A,'authenticated',format('update fee_plans set monthly_piastres=45000 where student_id=%L',s1));
+ perform pg_temp.chk('Parent edits plan (want 0/ERR)',P1,'authenticated',format('update fee_plans set monthly_piastres=1 where student_id=%L',s1));
+ perform pg_temp.chk('Parent reads own plan (want 1)',P1,'authenticated','select * from fee_plans');
+ perform pg_temp.chk('Student reads plan (want 0)',ST,'authenticated','select * from fee_plans');
  -- quiz
  perform pg_temp.chk('Student attempt own (want 1)',ST,'authenticated',format('insert into attempts(student_id,game,correct,total,stars) values(%L,%L,2,3,2)',s1,'g'));
  perform pg_temp.chk('Student attempt for other kid (want ERR)',ST,'authenticated',format('insert into attempts(student_id,game,correct,total,stars) values(%L,%L,2,3,2)',s2,'g'));

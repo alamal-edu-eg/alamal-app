@@ -172,3 +172,44 @@ create policy r_pay on fee_payments for select using (student_id in (select my_c
 drop policy r_loc on session_locations;
 create policy r_loc on session_locations for select using (
   exists (select 1 from sessions s where s.id=session_id and s.share_location and (my_role()='admin' or s.teacher_id=auth.uid() or s.student_id in (select my_children()))));
+
+-- ===== subscription + teacher-role patch =====
+-- Miss Amal holds the role "teacher" and gets all manager rights (no separate admin in the app)
+create or replace function my_role() returns user_role language sql stable security definer set search_path=public as $$
+  select case when role='teacher' then 'admin'::user_role else role end from profiles where id=auth.uid() $$;
+
+-- monthly subscription instead of one total
+drop view fee_balance;
+alter table fee_plans drop column total_piastres;
+alter table fee_plans add column monthly_piastres bigint not null default 0 check (monthly_piastres >= 0 and monthly_piastres <= 10000000);
+alter table fee_plans add column start_month date not null default date_trunc('month', now())::date;
+alter table fee_plans add constraint plan_start_first check (start_month = date_trunc('month', start_month)::date);
+alter table fee_plans alter column due_day set not null;
+alter table fee_plans alter column due_day set default 5;
+
+create function months_due(start date, due_day int, today date) returns int language sql immutable as $$
+  select greatest(0, (extract(year from today)::int*12 + extract(month from today)::int) - (extract(year from start)::int*12 + extract(month from start)::int) + (case when extract(day from today) >= due_day then 1 else 0 end)) $$;
+
+create view fee_balance with (security_invoker=true) as
+ select p.student_id, p.monthly_piastres monthly, p.due_day,
+        months_due(p.start_month, p.due_day, (now() at time zone 'Africa/Cairo')::date) months_due,
+        months_due(p.start_month, p.due_day, (now() at time zone 'Africa/Cairo')::date) * p.monthly_piastres total,
+        coalesce(sum(f.amount_piastres),0) paid,
+        months_due(p.start_month, p.due_day, (now() at time zone 'Africa/Cairo')::date) * p.monthly_piastres - coalesce(sum(f.amount_piastres),0) remaining
+ from fee_plans p left join fee_payments f using(student_id) group by p.student_id, p.monthly_piastres, p.due_day, p.start_month;
+grant select on fee_balance to authenticated;
+
+create or replace function pay_guard() returns trigger language plpgsql security definer set search_path=public as $$
+declare pl fee_plans%rowtype; paid bigint; due bigint; cap bigint;
+begin
+  select * into pl from fee_plans where student_id=new.student_id for update;
+  if not found or pl.monthly_piastres = 0 then raise exception 'no subscription plan for student'; end if;
+  select coalesce(sum(amount_piastres),0) into paid from fee_payments where student_id=new.student_id;
+  due := months_due(pl.start_month, pl.due_day, (now() at time zone 'Africa/Cairo')::date) * pl.monthly_piastres;
+  cap := greatest(due - paid, 0) + 3 * pl.monthly_piastres;
+  if new.amount_piastres > cap then raise exception 'payment exceeds what is due plus 3 months ahead'; end if;
+  if paid + new.amount_piastres < 0 then raise exception 'reversal exceeds paid'; end if;
+  return new; end $$;
+revoke execute on function months_due(date,int,date) from public, anon;
+grant execute on function months_due(date,int,date) to authenticated;
+revoke execute on function pay_guard() from public, anon, authenticated;
