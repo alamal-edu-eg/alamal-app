@@ -30,39 +30,9 @@ class AlAmalApp extends StatelessWidget {
           appBarTheme: const AppBarTheme(backgroundColor: cream, foregroundColor: ink, elevation: 0, centerTitle: true),
           textTheme: const TextTheme(bodyMedium: TextStyle(color: ink, fontSize: 18)),
         ),
-        home: Uri.base.queryParameters['code'] != null
-            ? CodeLinkPage(Uri.base.queryParameters['code']!)
-            : switch (Uri.base.queryParameters['v']) {
+        home: switch (Uri.base.queryParameters['v']) {
           'parent' => const ParentHome(), 'teacher' => const TeacherHome(), 'trips' => const TeacherTrip(), 'fees' => const FeesPage(), 'questions' => const QuestionsPage(), 'students' => const StudentsPage(), 'addq' => const Scaffold(body: SafeArea(child: AddQuestionSheet())), 'adds' => const Scaffold(body: SafeArea(child: AddStudentSheet())), 'pay' => Scaffold(body: SafeArea(child: PaySheet(store.students[1]))), 'student' => const StudentHome(), _ => const LoginPage() },
       );
-}
-
-/// Shareable login link: Miss Amal sends .../alamal-app/?code=XXXX-XXXX-XXXX
-/// to a parent; opening it signs them straight in with that code (same real auth as typing it).
-class CodeLinkPage extends StatefulWidget {
-  final String code; const CodeLinkPage(this.code, {super.key});
-  @override
-  State<CodeLinkPage> createState() => _CodeLinkState();
-}
-class _CodeLinkState extends State<CodeLinkPage> {
-  String? err;
-  @override
-  void initState() {
-    super.initState();
-    store.loginWithCode(widget.code).then((e) {
-      if (!mounted) return;
-      if (e == null) {
-        Navigator.of(context).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const RoleHome()), (_) => false);
-      } else {
-        setState(() => err = e);
-      }
-    });
-  }
-  @override
-  Widget build(BuildContext c) => Scaffold(body: Center(child: err == null
-      ? const CircularProgressIndicator()
-      : Column(mainAxisSize: MainAxisSize.min, children: [Text(err!), const SizedBox(height: 10),
-          FilledButton(onPressed: () => Navigator.of(c).pushAndRemoveUntil(MaterialPageRoute(builder: (_) => const LoginPage()), (_) => false), child: const Text('صفحة الدخول'))])));
 }
 
 class Blob extends StatelessWidget {
