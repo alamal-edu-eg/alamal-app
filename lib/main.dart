@@ -4,6 +4,7 @@ import 'package:flutter_tts/flutter_tts.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'home.dart';
 import 'board.dart';
+import 'cartoonmap.dart';
 import 'store.dart';
 
 Future<void> main() async {
@@ -238,7 +239,8 @@ class ParentHome extends StatelessWidget {
         return Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: ListView(padding: const EdgeInsets.all(16), children: [
           Wrap(spacing: 8, children: [for (final k in store.students) ChoiceChip(label: Text(k.name.split(' ').first), selected: k.id == s.id, onSelected: (_) => store.pickKid(k))]),
           Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('${s.name} • ${s.className}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900))),
-          _tile(Icons.directions_car_rounded, 'أستاذة أمل', store.tripText(store.visitOf(s)), store.tripColor(store.visitOf(s))),
+          _tile(Icons.directions_car_rounded, 'أستاذة أمل', store.tripText(store.visitOf(s)), store.tripColor(store.visitOf(s)),
+              onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => VisitMapPage(s.id, s.name)))),
           _tile(Icons.menu_book_rounded, 'حصة النهارده', 'حرف الباء + العدد ٣ • ٤:٠٠ م', sky),
           _tile(Icons.star_rounded, 'النجوم', '${store.stars} نجمة', sun, dark: true),
           _tile(b.state == 'late' ? Icons.payments_rounded : Icons.celebration_rounded, 'الاشتراك الشهري ${egp(b.monthly)}', b.state == 'late' ? 'متأخر ${b.lateMonths == 1 ? 'شهر' : '${b.lateMonths} شهور'} • المتبقي ${egp(b.remaining)}' : 'مسدّد • القادم ${b.nextDue.day} ${monthNames[b.nextDue.month - 1]}', b.state == 'late' ? coral : teal),
@@ -246,13 +248,12 @@ class ParentHome extends StatelessWidget {
       })),
     );
   }
-  Widget _tile(IconData e, String t, String v, Color col, {bool dark = false}) => Padding(
+  Widget _tile(IconData e, String t, String v, Color col, {bool dark = false, VoidCallback? onTap}) => Padding(
         padding: const EdgeInsets.symmetric(vertical: 6),
-        child: Container(
-          padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(color: col, borderRadius: BorderRadius.circular(26)),
+        child: DepthCard(
+          color: col, onTap: onTap, padding: const EdgeInsets.all(18),
           child: Row(children: [
-            Icon(e, size: 40, color: dark ? ink : Colors.white), const SizedBox(width: 14),
+            icon3d(e, 40, dark ? ink : Colors.white), const SizedBox(width: 14),
             Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(t, style: TextStyle(color: dark ? ink : Colors.white70, fontSize: 15)),
               Text(v, style: TextStyle(color: dark ? ink : Colors.white, fontSize: 22, fontWeight: FontWeight.w800)),
@@ -398,6 +399,7 @@ class VisitPage extends StatelessWidget {
                   if (z == null) return;
                 }
                 store.setTrip(v, st, zone: z);
+                onTripStage(v, st); // start/stop location sharing (demo simulation or real GPS)
               },
               child: Text(Store.stageLabel[st]!, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
             ))),
