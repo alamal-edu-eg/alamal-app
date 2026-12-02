@@ -59,6 +59,7 @@ String egp(int piastres) {
 
 /// Demo in-memory store. Replaced by a Supabase-backed repository once the project exists.
 class Store extends ChangeNotifier {
+  final demoRooms = <String, String>{}; // demo preview: studentId -> live room link (never stored server-side)
   // Demo accounts for the preview only. The real app signs in with Supabase Auth.
   final accounts = const [
     Account('amal@demo', '1234', 'teacher', 'أستاذة أمل'),

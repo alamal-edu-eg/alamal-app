@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:geolocator/geolocator.dart';
+import 'package:url_launcher/url_launcher.dart';
 import 'main.dart';
 import 'store.dart';
 
@@ -118,11 +119,12 @@ class VisitMapPage extends StatefulWidget {
 
 class _VisitMapPageState extends State<VisitMapPage> with SingleTickerProviderStateMixin {
   late final AnimationController _pulse = AnimationController(vsync: this, duration: const Duration(seconds: 2))..repeat();
-  RealtimeChannel? _ch; Timer? _fallback; double _u = -1; bool _live = false;
+  RealtimeChannel? _ch; Timer? _fallback; double _u = -1; bool _live = false; String? _roomUrl;
 
   @override
   void initState() {
     super.initState();
+    _roomUrl = store.demoRooms[widget.studentId]; // same-tab preview
     _pulse.addListener(() => setState(() {}));
     // Live position arrives over an ephemeral channel; nothing is stored.
     if (sbReady) {
@@ -131,6 +133,7 @@ class _VisitMapPageState extends State<VisitMapPage> with SingleTickerProviderSt
           setState(() { _u = (p['u'] as num?)?.toDouble() ?? _u; _live = true; });
           _fallback?.cancel();
         })
+        ..onBroadcast(event: 'room', callback: (p) => setState(() => _roomUrl = p['url'] as String?))
         ..subscribe();
     }
     // No teacher app broadcasting? Drive the demo locally so the page still shows the idea.
@@ -168,6 +171,18 @@ class _VisitMapPageState extends State<VisitMapPage> with SingleTickerProviderSt
               _u < 0 ? 'بنجهز الخريطة…' : (_u >= 1 ? 'أستاذة أمل وصلت عند البيت' : 'أستاذة أمل في الطريق${dist != null ? ' • على بُعد ~$dist متر' : ''}'),
               style: const TextStyle(fontSize: 17, fontWeight: FontWeight.w800))),
           ]),
+        ),
+        if (_roomUrl != null) Padding(
+          padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+          child: DepthCard(color: coral, radius: BorderRadius.circular(22), padding: const EdgeInsets.all(14),
+            child: Row(children: [
+              icon3d(Icons.videocam_rounded, 30, Colors.white), const SizedBox(width: 10),
+              const Expanded(child: Text('غرفة الحصة لايف جاهزة', style: TextStyle(color: Colors.white, fontSize: 17, fontWeight: FontWeight.w900))),
+              FilledButton(
+                style: FilledButton.styleFrom(backgroundColor: Colors.white, foregroundColor: coral),
+                onPressed: () => launchUrl(Uri.parse(_roomUrl!), mode: LaunchMode.externalApplication),
+                child: const Text('ادخلي', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w900))),
+            ])),
         ),
         const SizedBox(height: 10),
         Expanded(child: Padding(

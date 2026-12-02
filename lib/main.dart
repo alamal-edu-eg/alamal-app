@@ -5,6 +5,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'home.dart';
 import 'board.dart';
 import 'cartoonmap.dart';
+import 'liveroom.dart';
 import 'store.dart';
 
 Future<void> main() async {
@@ -386,6 +387,8 @@ class VisitPage extends StatelessWidget {
         body: ListenableBuilder(listenable: store, builder: (c, _) => ListView(padding: const EdgeInsets.all(16), children: [
           Container(padding: const EdgeInsets.all(18), decoration: BoxDecoration(color: store.tripColor(v), borderRadius: BorderRadius.circular(26)),
             child: Text(store.tripText(v), style: const TextStyle(color: Colors.white, fontSize: 22, fontWeight: FontWeight.w900))),
+          const SizedBox(height: 12),
+          LiveRoomCard(v),
           const SizedBox(height: 12),
           for (final st in Store.stages.skip(1)) Padding(padding: const EdgeInsets.symmetric(vertical: 5), child: SizedBox(height: 56,
             child: FilledButton(
