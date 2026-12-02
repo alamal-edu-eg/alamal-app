@@ -17,7 +17,7 @@ class AlAmalApp extends StatelessWidget {
         locale: const Locale('ar'),
         builder: (c, w) => Directionality(textDirection: TextDirection.rtl, child: w!),
         theme: ThemeData(
-          useMaterial3: true,
+          useMaterial3: true, fontFamily: 'Cairo', fontFamilyFallback: const ['AlamalEmoji'],
           scaffoldBackgroundColor: cream,
           colorScheme: ColorScheme.fromSeed(seedColor: coral, primary: coral, secondary: teal),
           appBarTheme: const AppBarTheme(backgroundColor: cream, foregroundColor: ink, elevation: 0, centerTitle: true),

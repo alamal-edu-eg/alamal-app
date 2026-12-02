@@ -20,7 +20,7 @@ jobs:
       - run: flutter pub get
       - run: flutter test
       - run: flutter build apk --release
-      - run: flutter build web --release --base-href /alamal-app/
+      - run: flutter build web --release --no-web-resources-cdn --base-href /alamal-app/
       - name: Publish APK as a public release
         env:
           GH_TOKEN: ${{ github.token }}
