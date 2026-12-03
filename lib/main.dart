@@ -11,6 +11,7 @@ import 'store.dart';
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try { await Supabase.initialize(url: sbUrl, anonKey: sbKey); sbReady = true; } catch (_) {}
+  await store.restoreSession(); // signed in before? pick up where we left off
   runApp(const AlAmalApp());
 }
 

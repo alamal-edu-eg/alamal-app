@@ -137,6 +137,13 @@ class Store extends ChangeNotifier {
     return _loadMe();
   }
 
+  /// On app start: a still-valid Supabase session goes straight home instead of the login page.
+  Future<void> restoreSession() async {
+    if (!sbReady || me != null) return;
+    if (Supabase.instance.client.auth.currentUser == null) return;
+    await _loadMe();
+  }
+
   /// After a real sign-in: who is this, and which kids can they see (RLS decides).
   Future<String?> _loadMe() async {
     final u = Supabase.instance.client.auth.currentUser;
