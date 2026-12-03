@@ -237,10 +237,11 @@ class ParentHome extends StatelessWidget {
       body: PatternBg(child: ListenableBuilder(listenable: store, builder: (c, _) {
         final s = store.kid;
         final b = store.balance(s);
+        final v = store.visitOrNull(s);
         return Align(alignment: Alignment.topCenter, child: ConstrainedBox(constraints: const BoxConstraints(maxWidth: 720), child: ListView(padding: const EdgeInsets.all(16), children: [
           Wrap(spacing: 8, children: [for (final k in store.students) ChoiceChip(label: Text(k.name.split(' ').first), selected: k.id == s.id, onSelected: (_) => store.pickKid(k))]),
           Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: Text('${s.name} • ${s.className}', style: const TextStyle(fontSize: 24, fontWeight: FontWeight.w900))),
-          _tile(Icons.directions_car_rounded, 'أستاذة أمل', store.tripText(store.visitOf(s)), store.tripColor(store.visitOf(s)),
+          if (v != null) _tile(Icons.directions_car_rounded, 'أستاذة أمل', store.tripText(v), store.tripColor(v),
               onTap: () => Navigator.push(c, MaterialPageRoute(builder: (_) => VisitMapPage(s.id, s.name)))),
           _tile(Icons.menu_book_rounded, 'حصة النهارده', 'حرف الباء + العدد ٣ • ٤:٠٠ م', sky),
           _tile(Icons.star_rounded, 'النجوم', '${store.stars} نجمة', sun, dark: true),
@@ -301,7 +302,7 @@ class PaySheet extends StatefulWidget {
 }
 
 class _PaySheetState extends State<PaySheet> {
-  final ctl = TextEditingController(); String method = 'cash'; String? err; bool busy = false; final token = DateTime.now().microsecondsSinceEpoch.toString();
+  final ctl = TextEditingController(); String method = 'cash'; String? err; bool busy = false; final token = newUuid();
   @override
   Widget build(BuildContext c) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(c).viewInsets.bottom + 20),
@@ -327,11 +328,11 @@ class _PaySheetState extends State<PaySheet> {
           ]),
           const SizedBox(height: 14),
           SizedBox(width: double.infinity, height: 56, child: FilledButton(
-            onPressed: busy ? null : () {
-              final r = store.addPayment(widget.s, ctl.text, method, token);
-              if (r != null) { setState(() => err = r); return; }
-              setState(() => busy = true); // lock: blocks double tap
-              Navigator.pop(c);
+            onPressed: busy ? null : () async {
+              setState(() => busy = true); // lock first: blocks double tap while the server writes
+              final r = await store.addPayment(widget.s, ctl.text, method, token);
+              if (r != null) { setState(() { err = r; busy = false; }); return; }
+              if (c.mounted) Navigator.pop(c);
             },
             child: const Text('تسجيل الدفعة', style: TextStyle(fontSize: 20)),
           )),
@@ -349,7 +350,7 @@ class QuestionsPage extends StatelessWidget {
           for (final q in store.questions) Card(color: Colors.white, child: ListTile(
             leading: Text(q.visual, style: const TextStyle(fontSize: 30)),
             title: Text(q.prompt), subtitle: Text('الصح: ${q.options[q.correct]}'),
-            trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () async { final ok = await showDialog<bool>(context: c, builder: (d) => AlertDialog(title: const Text('نمسح السؤال؟'), content: Text(q.prompt), actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('لا')), FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('امسح'))])); if (ok == true) store.removeQuestion(q); }))),
+            trailing: IconButton(icon: const Icon(Icons.delete_outline), onPressed: () async { final ok = await showDialog<bool>(context: c, builder: (d) => AlertDialog(title: const Text('نمسح السؤال؟'), content: Text(q.prompt), actions: [TextButton(onPressed: () => Navigator.pop(d, false), child: const Text('لا')), FilledButton(onPressed: () => Navigator.pop(d, true), child: const Text('امسح'))])); if (ok == true) await store.removeQuestion(q); }))),
         ])),
       );
 }
@@ -359,6 +360,18 @@ class TeacherTrip extends StatelessWidget {
   @override
   Widget build(BuildContext c) => Scaffold(
         appBar: AppBar(title: const Text('زيارات النهارده')),
+        floatingActionButton: FloatingActionButton.extended(
+          icon: const Icon(Icons.add), label: const Text('زيارة'),
+          onPressed: () async {
+            final s = await showDialog<Student>(context: c, builder: (d) => SimpleDialog(title: const Text('زيارة لمين؟'), children: [
+              for (final st in store.students.where((x) => store.visitOrNull(x) == null)) SimpleDialogOption(onPressed: () => Navigator.pop(d, st), child: Text(st.name, style: const TextStyle(fontSize: 20))),
+              if (store.students.every((x) => store.visitOrNull(x) != null)) const SimpleDialogOption(child: Text('كل الطلاب في خط النهارده')),
+            ]));
+            if (s != null) {
+              final err = await store.addVisit(s);
+              if (err != null && c.mounted) ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(err)));
+            }
+          }),
         body: ListenableBuilder(listenable: store, builder: (c, _) => ReorderableListView(
           padding: const EdgeInsets.all(14),
           onReorder: store.reorder,
@@ -401,7 +414,8 @@ class VisitPage extends StatelessWidget {
                     children: [for (final n in store.zones) SimpleDialogOption(onPressed: () => Navigator.pop(c, n), child: Text(n, style: const TextStyle(fontSize: 20)))]));
                   if (z == null) return;
                 }
-                store.setTrip(v, st, zone: z);
+                final tripErr = await store.setTrip(v, st, zone: z);
+                if (tripErr != null) { if (c.mounted) ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(tripErr))); return; }
                 onTripStage(v, st); // start/stop location sharing (demo simulation or real GPS)
               },
               child: Text(Store.stageLabel[st]!, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.w700)),
@@ -435,11 +449,11 @@ class _AddQuestionSheetState extends State<AddQuestionSheet> {
             Expanded(child: TextField(controller: opts[i], decoration: _dec('اختيار ${i + 1}${correct == i ? ' (الصح)' : ''}'))),
           ])),
           const SizedBox(height: 12),
-          SizedBox(width: double.infinity, height: 54, child: FilledButton(onPressed: () {
+          SizedBox(width: double.infinity, height: 54, child: FilledButton(onPressed: () async {
             if (saved) return;
-            final r = store.addQuestion(subject, prompt.text, opts.map((e) => e.text).toList(), correct);
+            final r = await store.addQuestion(subject, prompt.text, opts.map((e) => e.text).toList(), correct);
             if (r != null) { setState(() => err = r); return; }
-            saved = true; Navigator.pop(c);
+            saved = true; if (c.mounted) Navigator.pop(c);
           }, child: const Text('حفظ السؤال', style: TextStyle(fontSize: 20)))),
         ]),
       ));
@@ -452,9 +466,29 @@ class StudentsPage extends StatelessWidget {
         appBar: AppBar(title: const Text('الطلاب')),
         floatingActionButton: FloatingActionButton.extended(onPressed: () => showModalBottomSheet(context: c, isScrollControlled: true, backgroundColor: cream, builder: (_) => const AddStudentSheet()), icon: const Icon(Icons.add), label: const Text('طالب جديد')),
         body: ListenableBuilder(listenable: store, builder: (c, _) => ListView(padding: const EdgeInsets.all(14), children: [
-          for (final s in store.students) Card(color: Colors.white, child: ListTile(leading: const Icon(Icons.face_rounded, size: 36, color: coral), title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w800)), subtitle: Text(s.className))),
+          for (final s in store.students) Card(color: Colors.white, child: ListTile(
+            leading: const Icon(Icons.face_rounded, size: 36, color: coral),
+            title: Text(s.name, style: const TextStyle(fontWeight: FontWeight.w800)), subtitle: Text(s.className),
+            trailing: PopupMenuButton<String>(tooltip: 'كود دخول', icon: const Icon(Icons.key_rounded),
+              onSelected: (k) => _code(c, s, k),
+              itemBuilder: (_) => const [PopupMenuItem(value: 'parent', child: Text('كود ولي الأمر')), PopupMenuItem(value: 'student', child: Text('كود الطالب'))]),
+          )),
         ])),
       );
+  /// The code shows exactly once; Miss Amal reads it to the parent face to face.
+  Future<void> _code(BuildContext c, Student s, String kind) async {
+    final (code, err) = await store.createCode(s, kind);
+    if (!c.mounted) return;
+    if (err != null) { ScaffoldMessenger.of(c).showSnackBar(SnackBar(content: Text(err))); return; }
+    await showDialog(context: c, builder: (d) => AlertDialog(
+      title: Text(kind == 'parent' ? 'كود ولي أمر ${s.name}' : 'كود الطالب ${s.name}'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        SelectableText(code ?? '', textAlign: TextAlign.center, style: const TextStyle(fontSize: 32, fontWeight: FontWeight.w900, letterSpacing: 2)),
+        const SizedBox(height: 10),
+        const Text('الكود ده بيظهر مرة واحدة بس. اكتبيه دلوقتي، وهو صالح ٧ أيام.'),
+      ]),
+      actions: [FilledButton(onPressed: () => Navigator.pop(d), child: const Text('تمام'))]));
+  }
 }
 
 class AddStudentSheet extends StatefulWidget {
@@ -464,7 +498,7 @@ class AddStudentSheet extends StatefulWidget {
 }
 
 class _AddStudentSheetState extends State<AddStudentSheet> {
-  bool saved = false; final name = TextEditingController(); String cls = 'تأسيس ١', zone = store.zones.first; String? err;
+  bool saved = false; final name = TextEditingController(); String cls = 'تأسيس ١'; String zone = store.zones.isEmpty ? '' : store.zones.first; String? err;
   @override
   Widget build(BuildContext c) => Padding(
         padding: EdgeInsets.fromLTRB(20, 20, 20, MediaQuery.of(c).viewInsets.bottom + 20),
@@ -473,15 +507,15 @@ class _AddStudentSheetState extends State<AddStudentSheet> {
           const SizedBox(height: 10),
           TextField(controller: name, maxLength: 80, decoration: _dec('اسم الطالب', err: err)),
           const SizedBox(height: 10),
-          Wrap(spacing: 8, children: [for (final k in ['تأسيس ١', 'تأسيس ٢']) ChoiceChip(label: Text(k), selected: cls == k, onSelected: (_) => setState(() => cls = k))]),
+          Wrap(spacing: 8, children: [for (final k in store.classes.isEmpty ? const ['تأسيس ١', 'تأسيس ٢'] : store.classes.map((e) => e.name)) ChoiceChip(label: Text(k), selected: cls == k, onSelected: (_) => setState(() => cls = k))]),
           const SizedBox(height: 8),
           Wrap(spacing: 8, children: [for (final z in store.zones) ChoiceChip(label: Text(z), selected: zone == z, onSelected: (_) => setState(() => zone = z))]),
           const SizedBox(height: 12),
-          SizedBox(width: double.infinity, height: 54, child: FilledButton(onPressed: () {
+          SizedBox(width: double.infinity, height: 54, child: FilledButton(onPressed: () async {
             if (saved) return;
-            final r = store.addStudent(name.text, cls, zone);
+            final r = await store.addStudent(name.text, cls, zone);
             if (r != null) { setState(() => err = r); return; }
-            saved = true; Navigator.pop(c);
+            saved = true; if (c.mounted) Navigator.pop(c);
           }, child: const Text('حفظ', style: TextStyle(fontSize: 20)))),
         ]),
       );
@@ -507,11 +541,11 @@ class _PlanSheetState extends State<PlanSheet> {
           Slider(min: 1, max: 28, divisions: 27, value: day.toDouble(), label: '$day', onChanged: (v) => setState(() => day = v.round())),
           Text('يوم $day', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.w800)),
           const SizedBox(height: 10),
-          SizedBox(width: double.infinity, height: 54, child: FilledButton(onPressed: () {
+          SizedBox(width: double.infinity, height: 54, child: FilledButton(onPressed: () async {
             if (saved) return;
-            final r = store.setPlan(widget.s, amt.text, day);
+            final r = await store.setPlan(widget.s, amt.text, day);
             if (r != null) { setState(() => err = r); return; }
-            saved = true; Navigator.pop(c);
+            saved = true; if (c.mounted) Navigator.pop(c);
           }, child: const Text('حفظ الاشتراك', style: TextStyle(fontSize: 20)))),
         ]),
       );

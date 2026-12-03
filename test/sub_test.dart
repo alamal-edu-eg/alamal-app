@@ -1,7 +1,7 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:alamal/store.dart';
 void main() {
-  test('subscription status on fixed dates', () {
+  test('subscription status on fixed dates', () async {
     final st = Store(); final s = st.students.first;
     st.plans[s.id] = const Plan(40000, 5, 2026, 9); // 400 EGP/month, due day 5, from Sep 2026
     st.payments.removeWhere((p) => p.student == s.id);
@@ -25,17 +25,17 @@ void main() {
     b = st.balance(s, now: DateTime(2026, 12, 6));
     expect(b.remaining, -40000);
   });
-  test('plan edits and limits', () {
+  test('plan edits and limits', () async {
     final st = Store(); final s = st.students.first;
-    expect(st.setPlan(s, '', 5), isNotNull);
-    expect(st.setPlan(s, 'abc', 5), isNotNull);
-    expect(st.setPlan(s, '0', 5), isNotNull);
-    expect(st.setPlan(s, '999999', 5), isNotNull);
-    expect(st.setPlan(s, '400', 0), isNotNull);
-    expect(st.setPlan(s, '400', 29), isNotNull);
-    expect(st.setPlan(s, '450', 10), isNull);
+    expect(await st.setPlan(s, '', 5), isNotNull);
+    expect(await st.setPlan(s, 'abc', 5), isNotNull);
+    expect(await st.setPlan(s, '0', 5), isNotNull);
+    expect(await st.setPlan(s, '999999', 5), isNotNull);
+    expect(await st.setPlan(s, '400', 0), isNotNull);
+    expect(await st.setPlan(s, '400', 29), isNotNull);
+    expect(await st.setPlan(s, '450', 10), isNull);
     expect(st.balance(s).monthly, 45000);
     final noPlan = st.students.last; st.plans.remove(noPlan.id);
-    expect(st.addPayment(noPlan, '100', 'cash'), isNotNull); // no plan yet
+    expect(await st.addPayment(noPlan, '100', 'cash'), isNotNull); // no plan yet
   });
 }
